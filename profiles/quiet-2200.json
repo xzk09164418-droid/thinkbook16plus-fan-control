@@ -1,0 +1,60 @@
+{
+  "Offset": 0,
+  "Points": [
+    {
+      "Temperature": 30,
+      "Fan1": 2200,
+      "Fan2": 2200
+    },
+    {
+      "Temperature": 65,
+      "Fan1": 2200,
+      "Fan2": 2200
+    },
+    {
+      "Temperature": 72,
+      "Fan1": 2200,
+      "Fan2": 2200
+    },
+    {
+      "Temperature": 73,
+      "Fan1": 2200,
+      "Fan2": 2300
+    },
+    {
+      "Temperature": 74,
+      "Fan1": 2300,
+      "Fan2": 2600
+    },
+    {
+      "Temperature": 76,
+      "Fan1": 3100,
+      "Fan2": 3400
+    },
+    {
+      "Temperature": 78,
+      "Fan1": 3800,
+      "Fan2": 4100
+    },
+    {
+      "Temperature": 80,
+      "Fan1": 4300,
+      "Fan2": 4600
+    },
+    {
+      "Temperature": 82,
+      "Fan1": 4400,
+      "Fan2": 4700
+    }
+  ],
+  "Profile": {
+    "Version": 1,
+    "Enabled": true,
+    "Kind": "max",
+    "Lead": 8,
+    "Weight": 0.9,
+    "Pre": 3,
+    "Up": 15,
+    "Down": 20
+  }
+}

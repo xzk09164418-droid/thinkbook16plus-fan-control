@@ -6,3 +6,6 @@
 *.cmd text eol=crlf
 *.ico binary
 *.png binary
+*.cs text eol=crlf
+*.json text eol=lf
+*.manifest text eol=lf

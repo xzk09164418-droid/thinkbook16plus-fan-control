@@ -12,3 +12,9 @@ $parameters+=(Join-Path $PSScriptRoot 'FanCurve.cs')
 & $compiler @parameters
 if($LASTEXITCODE -ne 0){throw 'Build failed'}
 Write-Output "Built $outputPath"
+# Seed the recommended profile only for a fresh build directory.
+$target = [IO.Path]::GetFullPath($OutputPath)
+$balancePath = Join-Path ([IO.Path]::GetDirectoryName($target)) 'curve-balance.json'
+if (-not (Test-Path -LiteralPath $balancePath)) {
+    [IO.File]::Copy((Join-Path $PSScriptRoot 'profiles\quiet-2200.json'), $balancePath, $false)
+}
