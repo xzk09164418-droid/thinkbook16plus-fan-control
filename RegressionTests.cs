@@ -99,6 +99,10 @@ static class RegressionTests {
   Console.WriteLine("PASS: normal watchdog, cancelled and abandoned startup handshakes.");
  }
  static void VerifyReadOnlyPipe() {
+  foreach(var data in new[]{new byte[]{48,13,10},new byte[]{239,187,191,48,13,10}}) {
+   using(var r=IpfReader.RequestReader(new MemoryStream(data)))
+    if(r.ReadLine()!="0")throw new Exception("Reader did not accept initial sequence");
+  }
   var cache=new BoardCache();
   using(var stop=new System.Threading.ManualResetEvent(false)) {
    var worker=new System.Threading.Thread(()=>BoardMonitor.ReadPublic(cache,stop)){IsBackground=true};
@@ -107,18 +111,21 @@ static class RegressionTests {
     if(!worker.Join(8000))throw new Exception("Reader timeout");
     var data=cache.Capture();
     if(data.PublicCount!=13 || data.Values[1]!=53 || data.Values[2]!=39 || data.Values[3]!=62)
-     throw new Exception("Invalid child response modified sensor snapshot");
+     throw new Exception("Sensor pipe expected 13 readings after sequence rejection, got "+data.PublicCount);
    } finally {stop.Set();worker.Join(2000);}
   }
   Console.WriteLine("PASS: isolated sensor pipe, sequence check and reader shutdown.");
  }
  [STAThread] static int Main(string[] args) {
   if(args.Length==1 && args[0]=="--ipf-reader") {
-   if(Console.ReadLine()!="0")return 2;
-   Console.WriteLine("0,3262,3122,3352,3122,3212,3252,3142,3142,3310,3372,3382,3372,3222");
-   if(Console.ReadLine()!="1")return 3;
-   Console.WriteLine("0,3442,3442,3442,,,,,,,,,,");
-   return 0;
+   using(var input=IpfReader.RequestReader(Console.OpenStandardInput()))
+   using(var output=IpfReader.ResponseWriter(Console.OpenStandardOutput())) {
+    if(input.ReadLine()!="0")return 2;
+    output.WriteLine("0,3262,3122,3352,3122,3212,3252,3142,3142,3310,3372,3382,3372,3222");
+    if(input.ReadLine()!="1")return 3;
+    output.WriteLine("0,3442,3442,3442,,,,,,,,,,");
+    return 0;
+   }
   }
   if(File.Exists(Files.Marker))throw new Exception("Run tests in an isolated directory; production recovery marker exists.");
   int result=(int)typeof(MainForm).Assembly.GetType("ThinkBookFanCurve.Program").GetMethod("Main",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,new object[]{new string[]{"--self-test"}});

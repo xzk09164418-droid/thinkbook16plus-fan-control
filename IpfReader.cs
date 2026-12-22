@@ -195,9 +195,18 @@ namespace ThinkBookFanCurve {
             return p!=IntPtr.Zero && Marshal.ReadInt32(p)==kind && Marshal.ReadInt16(p,4)==version &&
                 Marshal.ReadInt16(p,6)==size;
         }
+        // Framework Process.StandardInput may emit a UTF-8 preamble when
+        // the launching console uses code page 65001. A hidden child can
+        // have a different default code page. The payload is always ASCII.
+        internal static StreamReader RequestReader(Stream stream) {
+            return new StreamReader(stream,Encoding.ASCII,true);
+        }
+        internal static StreamWriter ResponseWriter(Stream stream) {
+            return new StreamWriter(stream,Encoding.ASCII){AutoFlush=true};
+        }
         static int Serve(IntPtr value) {
-            using(var input=new StreamReader(Console.OpenStandardInput(),Encoding.ASCII))
-            using(var output=new StreamWriter(Console.OpenStandardOutput(),Encoding.ASCII){AutoFlush=true}) {
+            using(var input=RequestReader(Console.OpenStandardInput()))
+            using(var output=ResponseWriter(Console.OpenStandardOutput())) {
                 int attempts=0;
                 string line;
                 while((line=input.ReadLine())!=null) {
