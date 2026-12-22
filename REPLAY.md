@@ -29,3 +29,7 @@ time,elapsed,phase,phaseSec,cpu,gpu,fan1,fan2
 - `write1`、`write2`、`hot`、`transition` 和 `firmware` 标记是否有写入、是否请求全速、是否处于启动过渡、是否进入固件保护。
 
 回放使用白天的模拟时钟，固定输入温度。接管后假设风扇理想跟随上一次指令，无法预测实际温度、声压或电机过冲。
+
+## 补充温度
+
+传统八列回放不含板温数据，各补充通道按未知处理，不会抬高基础目标。可使用 RunRegressionTests.ps1 运行内置的模拟板温、过期读数与独立限速测试。

@@ -326,7 +326,7 @@ static class RegressionTests {
   if(result!=0)throw new Exception("Temperature test failed: "+result);
   var monitor=new RpmDeviationMonitor();
   Func<double,double,int,int,bool> observe=(now,age,fan1,fan2)=>monitor.Observe(now,age,3500,3800,fan1,fan2);
-  VerifyRecommendedPreset();VerifyGuardStartup();VerifySensors();VerifyControl();VerifyProfile();
+  VerifyRecommendedPreset();SensorTests.Run();VerifyGuardStartup();VerifySensors();VerifyControl();VerifyProfile();
   if(observe(8,8,1500,1900) || monitor.Count!=0)throw new Exception("Settling allowance failed");
   if(observe(12,12,1500,1900) || observe(14,14,1500,1900) || !observe(16,16,1500,1900))throw new Exception("Consecutive deviation not detected");
   monitor.Reset();

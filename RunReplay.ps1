@@ -9,6 +9,10 @@ $refs=@('System.dll','System.Core.dll','System.Xml.dll','Microsoft.CSharp.dll','
 $testExe=Join-Path $testDir 'Replay.exe'
 $params=@('/nologo','/target:exe','/platform:x64','/main:Replay',('/out:'+$testExe))
 foreach($reference in $refs){$params+='/r:'+$reference}
+$params+=('/resource:'+(Join-Path $PSScriptRoot 'profiles\quiet-2200.json')+',FanCurve.Preset')
+foreach($part in 'OemSensors.cs','OemTrace.cs','BoardPolicy.cs','TemperatureWindow.cs','SensorView.cs'){
+    $params+=(Join-Path $PSScriptRoot $part)
+}
 & $compiler @params $src (Join-Path $PSScriptRoot 'Replay.cs')
 if($LASTEXITCODE -ne 0){throw 'Replay build failed'}
 foreach($i in 0,1) {

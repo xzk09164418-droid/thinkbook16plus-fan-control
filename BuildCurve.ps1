@@ -9,12 +9,10 @@ $parameters+=('/win32icon:'+(Join-Path $PSScriptRoot 'assets\fan.ico'))
 $parameters+=('/resource:'+(Join-Path $PSScriptRoot 'assets\fan.ico')+',FanCurve.Icon')
 foreach($reference in $references){$parameters+=('/r:'+$reference)}
 $parameters+=(Join-Path $PSScriptRoot 'FanCurve.cs')
+$parameters+=('/resource:'+(Join-Path $PSScriptRoot 'profiles\quiet-2200.json')+',FanCurve.Preset')
+foreach($part in 'OemSensors.cs','OemTrace.cs','BoardPolicy.cs','TemperatureWindow.cs','SensorView.cs'){
+    $parameters+=(Join-Path $PSScriptRoot $part)
+}
 & $compiler @parameters
 if($LASTEXITCODE -ne 0){throw 'Build failed'}
 Write-Output "Built $outputPath"
-# Seed the recommended profile only for a fresh build directory.
-$target = [IO.Path]::GetFullPath($OutputPath)
-$balancePath = Join-Path ([IO.Path]::GetDirectoryName($target)) 'curve-balance.json'
-if (-not (Test-Path -LiteralPath $balancePath)) {
-    [IO.File]::Copy((Join-Path $PSScriptRoot 'profiles\quiet-2200.json'), $balancePath, $false)
-}
