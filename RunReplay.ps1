@@ -1,4 +1,5 @@
-param([Parameter(Mandatory)][string]$Csv,[Parameter(Mandatory)][string]$Profile,[Parameter(Mandatory)][string]$OutputDir)
+param([Parameter(Mandatory)][string]$Csv,[Parameter(Mandatory)][string]$Profile,[Parameter(Mandatory)][string]$OutputDir,
+      [ValidateSet('Auto','Factory','Custom','Balance')][string]$Mode='Auto')
 $ErrorActionPreference='Stop'
 $src=Join-Path $PSScriptRoot 'FanCurve.cs'
 $testDir=Join-Path $PSScriptRoot 'simulation'
@@ -10,12 +11,12 @@ $testExe=Join-Path $testDir 'Replay.exe'
 $params=@('/nologo','/target:exe','/platform:x64','/main:Replay',('/out:'+$testExe))
 foreach($reference in $refs){$params+='/r:'+$reference}
 $params+=('/resource:'+(Join-Path $PSScriptRoot 'profiles\quiet-2200.json')+',FanCurve.Preset')
-foreach($part in 'OemSensors.cs','OemTrace.cs','BoardPolicy.cs','TemperatureWindow.cs','SensorView.cs'){
+foreach($part in 'OemSensors.cs','OemTrace.cs','IpfReader.cs','BoardPolicy.cs','FanPlan.cs','ControlTables.cs','CurveEditor.cs','ForceEditor.cs','TemperatureWindow.cs','SensorView.cs'){
     $params+=(Join-Path $PSScriptRoot $part)
 }
 & $compiler @params $src (Join-Path $PSScriptRoot 'Replay.cs')
 if($LASTEXITCODE -ne 0){throw 'Replay build failed'}
 foreach($i in 0,1) {
-  & $testExe $Csv $Profile (Join-Path $OutputDir "replay-$i.csv") $i
+  & $testExe $Csv $Profile (Join-Path $OutputDir "replay-$i.csv") $i $Mode
   if($LASTEXITCODE -ne 0){throw 'Replay failed'}
 }

@@ -10,7 +10,7 @@ $parameters+=('/resource:'+(Join-Path $PSScriptRoot 'assets\fan.ico')+',FanCurve
 foreach($reference in $references){$parameters+=('/r:'+$reference)}
 $parameters+=@(Join-Path $PSScriptRoot 'FanCurve.cs'; Join-Path $PSScriptRoot 'RegressionTests.cs')
 $parameters+=('/resource:'+(Join-Path $PSScriptRoot 'profiles\quiet-2200.json')+',FanCurve.Preset')
-foreach($part in 'OemSensors.cs','OemTrace.cs','BoardPolicy.cs','TemperatureWindow.cs','SensorView.cs','SensorTests.cs'){
+foreach($part in 'OemSensors.cs','OemTrace.cs','IpfReader.cs','BoardPolicy.cs','FanPlan.cs','ControlTables.cs','CurveEditor.cs','ForceEditor.cs','TemperatureWindow.cs','SensorView.cs','SensorTests.cs'){
     $parameters+=(Join-Path $PSScriptRoot $part)
 }
 & $compiler @parameters

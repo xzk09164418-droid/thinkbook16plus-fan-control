@@ -79,14 +79,15 @@ namespace ThinkBookFanCurve {
                 row.Cells[1].Value=valid?data.Number(i):"—";
                 row.Cells[1].Style.ForeColor=valid?teal:muted;
                 row.Cells[2].Value=data==null || !data.Age[i].HasValue?"—":
-                    data.Age[i].Value>(i==0?BoardCache.EcMaxAge:BoardCache.DriverMaxAge)?"已过期":
+                    data.Age[i].Value>data.MaxAge(i)?"已过期":
                     Math.Floor(data.Age[i].Value).ToString("0")+" 秒";
+                row.Cells[3].Value=(i==0?"联想 WMI · ":data!=null && data.Direct[i]?"Intel IPF · ":"Intel DTT · ")+BoardFrame.Names[i];
                 row.Cells[4].Value=(!valid?(rejected?"无效或占位值":data==null?"已暂停":"未取得有效值"):
-                    i<4 && enabled?"参与下限计算":"仅显示");
+                    i<4 && enabled?"独立判档":"仅显示");
             }
-            footer.Text=(driver?"Intel DTT 约 30 秒更新，超过 45 秒失效。":
-                data==null?"采样已暂停。":data.TraceStatus+"。")+"EC 独显约 2 秒更新，超过 6 秒失效。"+
-                "\nCPU 与 GPU 主温度见主窗口。这里的补充通道不会替代主温度，空缺值不参与调速。";
+            footer.Text=(driver?"EC 独显和三路 IPF 调速温度约 2 秒更新，超过 6 秒失效。":
+                data==null?"采样已暂停。":data.TraceStatus+"。")+
+                "\n仅显示的温度与备用 DTT 事件约 30 秒更新，超过 45 秒失效。空缺值不参与调速。";
         }
         protected override void Dispose(bool disposing) {
             if(disposing)bold.Dispose();

@@ -22,7 +22,7 @@ try {
         if ($embedded -ne (Get-FileHash -LiteralPath 'profiles\quiet-2200.json').Hash) { throw 'Wrong embedded profile' }
     } finally { $sha.Dispose() }
 } finally { $preset.Dispose() }
-foreach ($file in @('REPLAY.md','LICENSE','ACKNOWLEDGEMENTS.md','PRIVACY.md','THIRD_PARTY_NOTICES.md')) {
+foreach ($file in @('REPLAY.md','CURVES.md','curves.svg','LICENSE','ACKNOWLEDGEMENTS.md','PRIVACY.md','THIRD_PARTY_NOTICES.md')) {
     Copy-Item -LiteralPath $file -Destination $package
 }
 Copy-Item -LiteralPath packaging/QUICKSTART.md -Destination $package
@@ -33,7 +33,7 @@ $commit = git rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source commit' }
 "Version: $version`nCommit: $commit`nPlatform: Windows x64`nUnsigned build from project source." | Set-Content -LiteralPath (Join-Path $package 'BUILD-INFO.txt') -Encoding UTF8
 # The default preset is an embedded resource. Never package runtime state.
-$expected = @('ACKNOWLEDGEMENTS.md','BUILD-INFO.txt','FanCurve.exe','LICENSE','PRIVACY.md','QUICKSTART.md','README.md','REPLAY.md','THIRD_PARTY_NOTICES.md')
+$expected = @('ACKNOWLEDGEMENTS.md','BUILD-INFO.txt','CURVES.md','curves.svg','FanCurve.exe','LICENSE','PRIVACY.md','QUICKSTART.md','README.md','REPLAY.md','THIRD_PARTY_NOTICES.md')
 $actual = @(Get-ChildItem -LiteralPath $package -Force)
 if (@($actual | Where-Object { $_.PSIsContainer }).Count -or
     (Compare-Object $expected @($actual | ForEach-Object { $_.Name }))) { throw 'Release file list mismatch' }

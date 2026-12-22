@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -13,6 +14,10 @@ namespace ThinkBookFanCurve {
         const int PropertyBytes=4224;
         const uint RealTime=0x100,EventRecordMode=0x10000000,TracedGuid=0x20000;
         const uint Stop=1,Query=0;
+        const uint RawTimestamp=0x1000;
+        internal static bool Silent(long now,long last,long frequency) {
+            return frequency>0 && (now<last || (now-last)/(double)frequency>=90);
+        }
 
         [StructLayout(LayoutKind.Explicit,Size=PropertyBytes)]
         struct Properties {
@@ -110,13 +115,18 @@ namespace ThinkBookFanCurve {
             if(status!=0){cache.Status("DTT 订阅不可用 ("+status+")");return;}
             IntPtr logger=IntPtr.Zero;
             ulong consumer=UInt64.MaxValue;
+            long lastGood=Stopwatch.GetTimestamp();
             RecordHandler callback=delegate(ref Record r) {
                 try {
                     if(r.Source!=Provider || r.Id!=4 || r.Version!=0 ||
                        r.Data==IntPtr.Zero || r.Length<12 || r.Length>512)return;
                     byte[] payload=new byte[r.Length];
                     Marshal.Copy(r.Data,payload,0,payload.Length);
-                    cache.Accept(payload,r.Stamp,DateTime.UtcNow.ToFileTimeUtc(),cache.Now);
+                    // This session uses QPC. Compare raw event time to QPC, not UTC,
+                    // so clock synchronisation cannot make every sensor look stale.
+                    long current=Stopwatch.GetTimestamp();
+                    if(cache.Accept(payload,r.Stamp,current,cache.Now,Stopwatch.Frequency))
+                        Interlocked.Exchange(ref lastGood,current);
                 } catch { /* Never throw across the native callback. */ }
             };
             Thread reader=null;
@@ -125,7 +135,7 @@ namespace ThinkBookFanCurve {
                 status=EnableTraceEx2(session,ref id,1,5,0,0,1500,IntPtr.Zero);
                 if(status!=0){cache.Status("DTT 提供程序不可用 ("+status+")");return;}
                 logger=Marshal.StringToHGlobalUni(Name);
-                var log=new LogFile {LoggerName=logger,Mode=RealTime|EventRecordMode,
+                var log=new LogFile {LoggerName=logger,Mode=RealTime|EventRecordMode|RawTimestamp,
                     Handler=Marshal.GetFunctionPointerForDelegate(callback)};
                 consumer=OpenTraceW(ref log);
                 if(consumer==UInt64.MaxValue) {
@@ -142,7 +152,14 @@ namespace ThinkBookFanCurve {
                     finally {GC.KeepAlive(callback);}
                 }){IsBackground=true,Name="FanCurve temperature events"};
                 reader.Start();
-                while(!stop.WaitOne(500) && reader.IsAlive) { }
+                while(!stop.WaitOne(500) && reader.IsAlive) {
+                    if(cache.PublicComplete)break;
+                    if(Silent(Stopwatch.GetTimestamp(),Interlocked.Read(ref lastGood),Stopwatch.Frequency)) {
+                        cache.Status("DTT 暂无新温度，正在重新订阅");
+                        Files.Log("DTT_RECONNECT: no valid temperature event for 90 seconds");
+                        break;
+                    }
+                }
             } finally {
                 var release=NewProperties();
                 ControlTraceW(session,null,ref release,Stop);

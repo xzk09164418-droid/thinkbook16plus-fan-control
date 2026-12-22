@@ -14,181 +14,13 @@ using System.Windows.Forms.DataVisualization.Charting;
 using System.Web.Script.Serialization;
 
 [assembly:System.Reflection.AssemblyTitle("FanCurve")]
-[assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.4.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.4.0.0")]
 
 namespace ThinkBookFanCurve {
-    public sealed class PointConfig {
-        public double Temperature {get;set;}
-        public int Fan1 {get;set;}
-        public int Fan2 {get;set;}
-    }
-    public sealed class CurveConfig {
-        public int Offset {get;set;}
-        public List<PointConfig> Points {get;set;}
-        public BalancedProfile Profile {get;set;}
-        public bool? UseBoardFloor {get;set;}
-        internal bool BoardEnabled {get{return UseBoardFloor??(Profile!=null);}}
-        public const int CpuFullSpeed=82, GpuFullSpeed=74;
-        public static bool IsFullSpeed(double cpu,double gpu) {return cpu>=CpuFullSpeed || gpu>=GpuFullSpeed;}
-        public static CurveConfig Default() {
-            return new CurveConfig {Offset=5, Points=new List<PointConfig> {
-                new PointConfig {Temperature=30, Fan1=2000, Fan2=2400},
-                new PointConfig {Temperature=40, Fan1=2300, Fan2=2700},
-                new PointConfig {Temperature=50, Fan1=2600, Fan2=2900},
-                new PointConfig {Temperature=60, Fan1=2800, Fan2=3100},
-                new PointConfig {Temperature=70, Fan1=3600, Fan2=3900},
-                new PointConfig {Temperature=80, Fan1=4200, Fan2=4500},
-                new PointConfig {Temperature=90, Fan1=4400, Fan2=4700},
-                new PointConfig {Temperature=100, Fan1=4500, Fan2=4800},
-                new PointConfig {Temperature=110, Fan1=4500, Fan2=4800}
-            }};
-        }
-        public void Validate() {
-            if(Offset<0 || Offset>15 || Points==null || Points.Count!=9)
-                throw new Exception("偏移需为 0–15°C，曲线需包含 30–110°C 的 9 个节点。");
-            if(Profile!=null)Profile.Validate();
-            int previous1=0,previous2=0;
-            for(int i=0;i<Points.Count;i++) {
-                PointConfig p=Points[i];
-                if(p==null || !(p.Temperature>=30 && p.Temperature<=110) || p.Temperature!=Math.Round(p.Temperature) ||
-                   (Profile==null && p.Temperature!=30+10*i) ||
-                   (Profile!=null && ((i==0 && p.Temperature!=30) || (i>0 && p.Temperature<=Points[i-1].Temperature) ||
-                   (i==8 && p.Temperature!=82))))throw new Exception("温度节点不符合当前曲线，必须严格递增。");
-                if(p.Fan1<1500 || p.Fan1>4500 || p.Fan2<1900 || p.Fan2>4800 || p.Fan1<previous1 || p.Fan2<previous2)
-                    throw new Exception("转速需随温度不下降。风扇 1：1500–4500；风扇 2：1900–4800 RPM。");
-                if(Profile!=null && (p.Fan1>4400 || p.Fan2>4700))
-                    throw new Exception("平衡曲线最高 4400 / 4700 RPM，全速保留给温度保护。");
-                if(p.Temperature>=100 && (p.Fan1!=4500 || p.Fan2!=4800))throw new Exception("100°C 和 110°C 节点需为 4500 / 4800 RPM。");
-                previous1=p.Fan1;previous2=p.Fan2;
-            }
-        }
-        public int[] Target(double cpu, double gpu) {
-            if (IsFullSpeed(cpu,gpu)) return new [] {4500,4800};
-            if(Profile!=null)return BalancedProfile.At(this,Profile.Combine(cpu,gpu)+Offset);
-            double t=Math.Max(cpu,gpu)+Offset;
-            PointConfig low=Points[0], high=Points[0];
-            if (t>=Points[Points.Count-1].Temperature) low=high=Points[Points.Count-1];
-            else {
-                for(int i=1;i<Points.Count;i++) {
-                    if(t<=Points[i].Temperature) {low=Points[i-1];high=Points[i];break;}
-                }
-            }
-            double f=low==high?0:Math.Max(0,Math.Min(1,(t-low.Temperature)/(high.Temperature-low.Temperature)));
-            // Reserve full speed for the unshifted CPU/GPU thresholds; offset and rounding cannot trigger it early.
-            return new [] {Math.Min(4400,(int)(Math.Ceiling((low.Fan1+(high.Fan1-low.Fan1)*f)/100)*100)),
-                          Math.Min(4700,(int)(Math.Ceiling((low.Fan2+(high.Fan2-low.Fan2)*f)/100)*100))};
-        }
-    }
-    // The measured profile has an embedded default. The editable curve keeps
-    // its fixed nodes and arithmetic mean control. All emergency thresholds stay independent.
-    public sealed class BalancedProfile {
-        public int Version {get;set;}
-        public bool Enabled {get;set;}
-        public string Kind {get;set;}
-        public double Lead {get;set;}
-        public double Weight {get;set;}
-        public double Pre {get;set;}
-        public double Up {get;set;}
-        public double Down {get;set;}
-        public void Validate() {
-            if(Version!=1 || !new[]{"cpu","gpu","max","blend","instant","mean180"}.Contains(Kind) ||
-               !(Lead>=0 && Lead<=16 && Weight>=0 && Weight<=1 && Pre>=0 && Pre<=30 &&
-                 Up>=0 && Up<=180 && Down>=0 && Down<=180))
-                throw new Exception("平衡曲线参数无效。");
-        }
-        public double Combine(double cpu,double gpu) {
-            if(Kind=="cpu")return cpu;
-            if(Kind=="gpu")return gpu+Lead;
-            if(Kind=="blend")return Weight*cpu+(1-Weight)*(gpu+Lead);
-            return Math.Max(cpu,gpu+Lead);
-        }
-        static int Y(PointConfig p,int fan) {return fan==0?p.Fan1:p.Fan2;}
-        static double Slope(List<PointConfig> p,int i,int fan) {
-            return (Y(p[i+1],fan)-Y(p[i],fan))/(p[i+1].Temperature-p[i].Temperature);
-        }
-        // Shape-preserving piecewise cubic Hermite interpolation (PCHIP).
-        static double Tangent(List<PointConfig> p,int i,int fan) {
-            int last=p.Count-1;
-            if(i==0 || i==last) {
-                int a=i==0?0:last-1,b=i==0?1:last-2;
-                double h=p[a+1].Temperature-p[a].Temperature,k=p[b+1].Temperature-p[b].Temperature;
-                double m=Slope(p,a,fan);
-                return Math.Max(0,Math.Min(3*m,((2*h+k)*m-h*Slope(p,b,fan))/(h+k)));
-            }
-            double left=Slope(p,i-1,fan),right=Slope(p,i,fan);
-            if(left<=0 || right<=0)return 0;
-            double before=p[i].Temperature-p[i-1].Temperature,after=p[i+1].Temperature-p[i].Temperature;
-            double a1=2*after+before,a2=after+2*before;
-            return (a1+a2)/(a1/left+a2/right);
-        }
-        public static double Interpolate(List<PointConfig> p,double x,int fan) {
-            if(x<=p[0].Temperature)return Y(p[0],fan);
-            if(x>=p[p.Count-1].Temperature)return Y(p[p.Count-1],fan);
-            int i=0;while(x>p[i+1].Temperature)i++;
-            double h=p[i+1].Temperature-p[i].Temperature;
-            double t=(x-p[i].Temperature)/h,u=1-t;
-            double lo=Y(p[i],fan),hi=Y(p[i+1],fan);
-            double v=(1+2*t)*u*u*lo+(1+2*u)*t*t*hi+h*t*u*(u*Tangent(p,i,fan)-t*Tangent(p,i+1,fan));
-            return Math.Min(hi,Math.Max(lo,v));
-        }
-        public static int Round(double rpm) {return (int)Math.Round(rpm/100,MidpointRounding.AwayFromZero)*100;}
-        public static int[] At(CurveConfig c,double t) {
-            return new[]{Math.Min(4400,Round(Interpolate(c.Points,t,0))),Math.Min(4700,Round(Interpolate(c.Points,t,1)))};
-        }
-    }
-
-    public sealed class MeasuredControl {
-        double last=double.NaN,cpu,gpu,filtered,fastCpu,fastGpu,warmCpu,warmGpu;
-        public double Index {get;private set;}
-        public bool Protecting {get;private set;}
-        public void Reset() {last=double.NaN;Index=0;Protecting=false;}
-        static double Follow(double old,double input,double dt,double tau) {
-            return tau<=0?input:old+(input-old)*(1-Math.Exp(-dt/tau));
-        }
-        public void Observe(double now,Snapshot s,CurveConfig c,TemperatureAverage average) {
-            var fit=c.Profile;
-            double dt=now-last;
-            if(double.IsNaN(last) || dt<0 || dt>6) {
-                cpu=warmCpu=fastCpu=s.Cpu;gpu=warmGpu=fastGpu=s.Gpu;
-                filtered=fit.Combine(cpu,gpu);
-            } else {
-                fastCpu=Follow(fastCpu,s.Cpu,dt,3);fastGpu=Follow(fastGpu,s.Gpu,dt,3);
-                warmCpu=Follow(warmCpu,s.Cpu,dt,6);warmGpu=Follow(warmGpu,s.Gpu,dt,6);
-                cpu=Follow(cpu,s.Cpu,dt,fit.Pre);gpu=Follow(gpu,s.Gpu,dt,fit.Pre);
-                double v=fit.Combine(cpu,gpu);
-                filtered=Follow(filtered,v,dt,v>=filtered?fit.Up:fit.Down);
-            }
-            last=now;
-            Index=(fit.Kind=="mean180"?Math.Max(average.Cpu,average.Gpu):filtered)+c.Offset;
-        }
-        public int[] Demand(CurveConfig c,int[] ramp,int[] previous) {
-            // This is the desired endpoint only. Every nonzero write goes through FanRamp.
-            double warmest=Math.Max(fastCpu,fastGpu+8);
-            double sustained=Math.Max(warmCpu,warmGpu+8);
-            double guard=warmest>=80?warmest:Math.Max(sustained,warmest-1.5);
-            double x=Math.Max(0,Math.Min(1,(guard-71)/10));
-            double safety=x*x*(3-2*x);
-            int[] demand=ramp==null?BalancedProfile.At(c,Index):(int[])ramp.Clone();
-            Protecting=false;
-            for(int fan=0;fan<2;fan++) {
-                int floor=x<=0?0:BalancedProfile.Round(1700+fan*300+2700*safety);
-                if(previous!=null) {
-                    int old=previous[fan];
-                    // An additional WMI write can briefly accelerate the fan even for a small change.
-                    if(ramp==null && Math.Abs(BalancedProfile.Interpolate(c.Points,Index,fan)-old)<115)
-                        demand[fan]=old;
-                }
-                if(floor>demand[fan]) {
-                    demand[fan]=floor;
-                    if(previous==null || floor>previous[fan])Protecting=true;
-                }
-            }
-            return demand;
-        }
-    }
     public sealed class Snapshot {
         internal BoardFrame Board;
+        internal string PlatformMode;
         public int Cpu, Gpu, Fan1, Fan2;
         public DateTime At;
     }
@@ -224,26 +56,6 @@ namespace ThinkBookFanCurve {
             return denominator>0 && Math.Abs(numerator/denominator)<=.03 &&
                 Math.Abs(recent.Where(v=>(v.At-first).TotalSeconds<10).Average(temp)-
                     recent.Where(v=>(last-v.At).TotalSeconds<10).Average(temp))<=1;
-        }
-    }
-    // Timestamped rolling samples; long sampling gaps discard stale history.
-    public sealed class TemperatureAverage {
-        readonly Queue<Snapshot> samples=new Queue<Snapshot>();
-        public double Cpu {get;private set;}
-        public double Gpu {get;private set;}
-        DateTime last=DateTime.MinValue;
-        public void Clear() {samples.Clear();last=DateTime.MinValue;Cpu=Gpu=0;}
-        public void Add(Snapshot sample) {
-            if(last!=DateTime.MinValue && (sample.At<last || (sample.At-last).TotalSeconds>15)) Clear();
-            if(sample.At==last)return;
-            last=sample.At;
-            samples.Enqueue(sample);
-            while(samples.Count>0 && (sample.At-samples.Peek().At).TotalSeconds>=180) samples.Dequeue();
-            Cpu=samples.Average(x=>(double)x.Cpu);Gpu=samples.Average(x=>(double)x.Gpu);
-        }
-        public int[] Target(CurveConfig config,Snapshot current) {
-            Add(current);
-            return CurveConfig.IsFullSpeed(current.Cpu,current.Gpu) ? new [] {4500,4800} : config.Target(Cpu,Gpu);
         }
     }
     public sealed class GpuTemperatureException : Exception {
@@ -537,7 +349,7 @@ namespace ThinkBookFanCurve {
             int cpu=Read(CpuId), fan1=Read(Fan1Id), fan2=Read(Fan2Id);
             if(cpu<10 || cpu>110 || gpu<10 || gpu>105 || fan1<0 || fan1>6500 || fan2<0 || fan2>6500)
                 throw new Exception("温度或转速读数超出合理范围。");
-            return new Snapshot {Cpu=cpu,Gpu=gpu,Fan1=fan1,Fan2=fan2,At=DateTime.Now};
+            return new Snapshot {Cpu=cpu,Gpu=gpu,Fan1=fan1,Fan2=fan2,PlatformMode=PlatformState.Read(),At=DateTime.Now};
         }
         public void Dispose() {PauseGpu();lock(sync) {if(device!=null) {device.Dispose();device=null;}}}
     }
@@ -547,6 +359,7 @@ namespace ThinkBookFanCurve {
         public static string Marker {get{return Path.Combine(state,"curve-recovery.json");}}
         public static string Config {get{return Path.Combine(state,"curve-settings.json");}}
         public static string Balanced {get{return Path.Combine(state,"curve-balance.json");}}
+        public static string Plan {get{return Path.Combine(state,"curve-groups.json");}}
         public static string LogPath {get{return Path.Combine(state,"curve.log");}}
         internal static string Preset() {
             using(var stream=typeof(Files).Assembly.GetManifestResourceStream("FanCurve.Preset")) {
@@ -594,7 +407,7 @@ namespace ThinkBookFanCurve {
         public readonly Mutex Gate;
         public Process Child;
         readonly string name;
-        public Guard(string eventBase):this(eventBase,@"Local\FanCurve21LE.Hardware") {}
+        public Guard(string eventBase):this(eventBase,@"Global\FanCurve21LE.Hardware") {}
         internal Guard(string eventBase,string gateName) {
             name=eventBase;
             Pulse=new EventWaitHandle(false,EventResetMode.AutoReset,name+".pulse");
@@ -621,7 +434,7 @@ namespace ThinkBookFanCurve {
             return WaitHandle.WaitAny(armed?new [] {pulse,parentExited,stop}:new [] {pulse,parentExited,stop,arm},armed?500:Timeout.Infinite);
         }
         public static int Watch(int parentId,string eventBase) {
-            try {return WatchWithGate(parentId,eventBase,@"Local\FanCurve21LE.Hardware");}
+            try {return WatchWithGate(parentId,eventBase,@"Global\FanCurve21LE.Hardware");}
             finally {OemTrace.CleanAfterExit();}
         }
         internal static int WatchWithGate(int parentId,string eventBase,string gateName) {
@@ -709,102 +522,6 @@ namespace ThinkBookFanCurve {
         }
         public void Wrote(bool fan1,bool fan2) {if(fan1)first.Reset();if(fan2)second.Reset();}
     }
-    public sealed class StartupTransition {
-        public enum Stage { Sampling, Ramping, Complete }
-        public Stage Phase {get;private set;}
-        public double Started {get;private set;}
-        public double RampStarted {get;private set;}
-        public int Count {get;private set;}
-        public double CpuMean {get;private set;}
-        public double GpuMean {get;private set;}
-        public double Fan1Mean {get;private set;}
-        public double Fan2Mean {get;private set;}
-        public int[] EndTarget {get;private set;}
-        double cpuSum,gpuSum,fan1Sum,fan2Sum,last=double.NaN;
-        public void Begin(double now) {
-            Phase=Stage.Sampling;Started=now;Count=0;cpuSum=gpuSum=fan1Sum=fan2Sum=0;
-            CpuMean=GpuMean=Fan1Mean=Fan2Mean=0;EndTarget=null;last=double.NaN;
-        }
-        public string Progress(double now) {
-            if(Phase==Stage.Complete)return null;
-            bool sampling=Phase==Stage.Sampling;
-            int limit=sampling?30:60;
-            int elapsed=(int)Math.Floor(Math.Max(0,Math.Min(limit,now-(sampling?Started:RampStarted))));
-            return sampling
-                ? String.Format("启动采样：{0}/30 秒；记录实际温度与转速，低于 1500 时补至 1500/1900 RPM。",elapsed)
-                : String.Format("启动过渡：{0}/60 秒；按变化率限制逐步趋近 {1}/{2} RPM。",elapsed,EndTarget[0],EndTarget[1]);
-        }
-        public void Cancel() {Phase=Stage.Complete;EndTarget=null;}
-        static double Clamp(double value,int min,int max) {return Math.Max(min,Math.Min(max,value));}
-        public int[] Update(double now,Snapshot sample,CurveConfig config) {
-            if(Phase==Stage.Complete)return null;
-            if(Phase==Stage.Sampling) {
-                if(!double.IsNaN(last) && (now<last || now-last>6))Begin(now);
-                if(now-Started<30 || Count==0) {
-                    if(now!=last) {cpuSum+=sample.Cpu;gpuSum+=sample.Gpu;fan1Sum+=sample.Fan1;fan2Sum+=sample.Fan2;Count++;last=now;}
-                    return null;
-                }
-                CpuMean=cpuSum/Count;GpuMean=gpuSum/Count;Fan1Mean=fan1Sum/Count;Fan2Mean=fan2Sum/Count;
-                EndTarget=config.Target(CpuMean,GpuMean);RampStarted=now;Phase=Stage.Ramping;
-            }
-            double fraction=Math.Max(0,Math.Min(1,(now-RampStarted)/60));
-            if(fraction>=1)Phase=Stage.Complete;
-            double first=Clamp(Fan1Mean,1500,4500),second=Clamp(Fan2Mean,1900,4800);
-            return new [] {(int)(Math.Ceiling((first+(EndTarget[0]-first)*fraction)/100)*100),
-                          (int)(Math.Ceiling((second+(EndTarget[1]-second)*fraction)/100)*100)};
-        }
-    }
-    // A channel is seeded from live RPM when control starts. No carry-over across
-    // firmware control. Reassertions do not grant a new step or refill the budget.
-    public sealed class FanRamp {
-        public const int Quantum=100, Daily=148, Hot=2000;
-        readonly Queue<double> changes=new Queue<double>();
-        public int Command {get;private set;}
-        double last=double.NaN,lastChange=double.NegativeInfinity,credit;
-        public void Reset() {Command=0;last=double.NaN;lastChange=double.NegativeInfinity;credit=0;changes.Clear();}
-        public static double Speed(double cpu,double gpu) {
-            double x=Math.Max(0,Math.Min(1,(Math.Max(cpu,gpu+8)-74)/8));
-            return Daily+(Hot-Daily)*x*x*(3-2*x);
-        }
-        public int Next(double now,int measured,int target,int min,int max,double speed) {
-            if(Command==0) return Math.Max(min,Math.Min(max,BalancedProfile.Round(measured)));
-            double dt=now-last;
-            if(!(dt>=0 && dt<=6)) {credit=0;dt=0;}
-            last=now;
-            // Integrate elapsed time, not tick count. A direction change shares the same
-            // budget. Accumulate at most one idle step and never catch up after a gap.
-            double advance=dt*Math.Max(Daily,Math.Min(Hot,speed))/60.0;
-            credit=Math.Min(target==Command?Quantum:Quantum+advance,credit+advance);
-            while(changes.Count!=0 && now-changes.Peek()>=60.0)changes.Dequeue();
-            if(target==Command || credit<Quantum-1e-7 || now-lastChange<2.9 || changes.Count>=Hot/Quantum)return Command;
-            return Math.Max(min,Math.Min(max,Command+Math.Sign(target-Command)*Quantum));
-        }
-        public void Applied(double now,int rpm) {
-            if(Command==rpm)return;
-            if(Command==0){last=now;credit=0;}
-            else {
-                if(Math.Abs(rpm-Command)>Quantum)throw new Exception("转速步长异常。");
-                changes.Enqueue(now);
-                credit=Math.Max(0,credit-Quantum);
-            }
-            Command=rpm;lastChange=now;
-        }
-    }
-    public sealed class ThermalOverride {
-        public bool Active {get;private set;}
-        double? coolSince;
-        public void Reset() {Active=false;coolSince=null;}
-        public bool Run(double now,int cpu,int gpu) {
-            if(CurveConfig.IsFullSpeed(cpu,gpu)) {Active=true;coolSince=null;}
-            else if(Active) {
-                if(cpu<79 && gpu<71) {
-                    if(!coolSince.HasValue)coolSince=now;
-                    if(now-coolSince.Value>=15)Reset();
-                } else coolSince=null;
-            }
-            return Active;
-        }
-    }
     // If a genuine overtemperature persists while under-speed, let the machine's
     // own cooling policy take over. No out-of-budget RPM commands are ever sent.
     public sealed class ThermalFallback {
@@ -827,22 +544,6 @@ namespace ThinkBookFanCurve {
             return Released;
         }
     }
-    public sealed class DailyControlSchedule {
-        public bool Paused {get;private set;}
-        public static bool IsQuiet(DateTimeOffset time) {return time.ToOffset(TimeSpan.FromHours(8)).Hour<10;}
-        public void Cancel() {Paused=false;}
-        public bool Check(DateTimeOffset time,bool active,Action release,Action resume) {
-            if(IsQuiet(time)) {
-                if(active) {release();Paused=true;}
-                return false;
-            }
-            if(Paused) {
-                Paused=false;
-                try {resume();}catch {Paused=true;throw;}
-            }
-            return true;
-        }
-    }
     public sealed class BatteryPause {
         public bool Paused {get;private set;}
         public bool ResumeRequested {get;private set;}
@@ -862,229 +563,6 @@ namespace ThinkBookFanCurve {
             }
             return true;
         }
-    }
-    public sealed class SamplingMinimum {
-        readonly double[] lastWrite={double.NegativeInfinity,double.NegativeInfinity};
-        public bool Applied {get;private set;}
-        public void Reset() {lastWrite[0]=lastWrite[1]=double.NegativeInfinity;Applied=false;}
-        public void Apply(double now,int fan1,int fan2,Action<int,int> write) {
-            int[] actual={fan1,fan2};
-            for(int i=0;i<2;i++) {
-                if(actual[i]>=1500 || now-lastWrite[i]<6)continue;
-                write(i,i==0?1500:1900);
-                lastWrite[i]=now;Applied=true;
-            }
-        }
-    }
-    public sealed class Controller : IDisposable {
-        public bool Active {get;private set;}
-        readonly DailyControlSchedule schedule=new DailyControlSchedule();
-        public bool ScheduledPaused {get {return schedule.Paused;}}
-        public readonly IFanHardware Hardware;
-        public readonly Guard Guard;
-        public CurveConfig Config;
-        public int[] LastTarget;
-        public readonly TemperatureAverage Average=new TemperatureAverage();
-        public string Note="自动控制";
-        double lastWrite=double.NegativeInfinity;
-        readonly Func<double> seconds;
-        readonly Func<DateTimeOffset> utcNow;
-        readonly RpmDeviationMonitor deviation=new RpmDeviationMonitor();
-        bool awaitingFeedback;
-        readonly StartupTransition startup=new StartupTransition();
-        readonly MeasuredControl measured=new MeasuredControl();
-        internal readonly BoardPolicy Board=new BoardPolicy();
-        public double CurveTemperature {get {return Config.Profile==null?Math.Max(Average.Cpu,Average.Gpu)+Config.Offset:measured.Index;}}
-        public bool IsSampling {get {return Active && startup.Phase==StartupTransition.Stage.Sampling;}}
-        readonly SamplingMinimum samplingMinimum=new SamplingMinimum();
-        public string StartupProgress {get {return Active?startup.Progress(seconds()):null;}}
-        public bool SamplingFloorActive {get {return startup.Phase==StartupTransition.Stage.Sampling && samplingMinimum.Applied;}}
-        readonly ThermalOverride heat=new ThermalOverride();
-        readonly ThermalFallback fallback=new ThermalFallback();
-        readonly FanRamp ramp1=new FanRamp(),ramp2=new FanRamp();
-        public double Rate {get;private set;}
-        public int[] Goal {get;private set;}
-        public bool FirmwareCooling {get {return fallback.Released;}}
-        public bool FullSpeedDemand {get;private set;}
-        double targetChangedAt,lastFan1,lastFan2,lastFeedbackLog=double.NegativeInfinity;
-        double? downSince;
-        public Controller(Backend backend,Guard guard):this(backend,guard,null,()=>DateTimeOffset.UtcNow) {}
-        internal Controller(IFanHardware backend,Guard guard,Func<double> timer,Func<DateTimeOffset> now) {
-            Hardware=backend;Guard=guard;utcNow=now;
-            var clock=Stopwatch.StartNew();
-            seconds=timer??(()=>clock.Elapsed.TotalSeconds);
-        }
-        public void Enable(CurveConfig config) {
-            config.Validate();
-            if(File.Exists(Files.Marker)) throw new Exception("发现未恢复记录，请先点击恢复自动。");
-            if(!Guard.Alive) throw new Exception("保护进程未运行。");
-            Config=config;heat.Reset();fallback.Reset();schedule.Cancel();awaitingFeedback=false;
-            var now=utcNow();
-            if(DailyControlSchedule.IsQuiet(now)) {
-                schedule.Check(now,true,()=> {if(Active || Guard.Armed.WaitOne(0))Restore();},()=>{});
-                Note="定时暂停：UTC+8 00:00–10:00 由系统调速；10:00 后恢复曲线。";
-                Files.Log("SCHEDULE_DEFER: enable requested during UTC+8 quiet hours.");return;
-            }
-            Guard.Fault.Reset();Guard.Pulse.Set();
-            BeginStartup(seconds());
-        }
-        void BeginStartup(double now) {
-            Active=true;LastTarget=null;downSince=null;deviation.Reset();lastFeedbackLog=double.NegativeInfinity;
-            Average.Clear();startup.Begin(now);samplingMinimum.Reset();measured.Reset();Board.Reset();
-            ramp1.Reset();ramp2.Reset();Rate=FanRamp.Daily;Goal=null;FullSpeedDemand=false;awaitingFeedback=false;
-            Note="启动采样：前 30 秒记录温度与转速；低于 1500 RPM 时补至硬件最低转速。";
-            Files.Log("STARTUP_SAMPLE_BEGIN: 30 seconds sampling with low-RPM floor (1500/1900), then 60 seconds linear ramp.");
-        }
-        public void Restore() {
-            schedule.Cancel();
-            if(!Guard.Lock(5000)) throw new Exception("硬件接口忙，恢复尚未完成。");
-            try {
-                startup.Cancel();heat.Reset();fallback.Reset();Board.Reset();Goal=null;FullSpeedDemand=false;Active=false;Hardware.Auto();Guard.Armed.Reset();Files.Clear();
-                LastTarget=null;deviation.Reset();Note="已发送恢复自动控制命令";Files.Log(Note);
-            } finally {Guard.Gate.ReleaseMutex();}
-        }
-        public bool ApplySchedule() {
-            bool allowed=schedule.Check(utcNow(),Active || Guard.Armed.WaitOne(0),()=> {
-                Restore();Files.Log("SCHEDULE_PAUSE: UTC+8 00:00-10:00; firmware automatic restored.");
-            },()=> {
-                Enable(Config);Files.Log("SCHEDULE_RESUME: UTC+8 quiet hours ended; fresh startup sampling.");
-            });
-            if(!allowed && ScheduledPaused)Note="定时暂停：UTC+8 00:00–10:00 由系统调速；10:00 后恢复曲线。";
-            return allowed;
-        }
-        public void Tick(Snapshot snapshot) {
-            if(!ApplySchedule())return;
-            Average.Add(snapshot);
-            if(!Active) return;
-            if(!Guard.Alive || Guard.Fault.WaitOne(0)) {Active=false;throw new Exception("保护进程异常或已触发自动恢复。");}
-
-            if(!Guard.Lock(1000)) throw new Exception("硬件接口忙。");
-            try {
-                if(!ApplySchedule() || !Active)return;
-                if(Guard.Fault.WaitOne(0)) throw new Exception("已触发自动恢复。");
-                Guard.Pulse.Set();
-                double feedbackNow=seconds();
-                bool balanced=Config.Profile!=null;
-                bool released=fallback.Released;
-                if(fallback.Update(feedbackNow,snapshot)) {
-                    if(!released) {
-                        Hardware.Auto();Guard.Armed.Reset();Files.Clear();startup.Cancel();heat.Reset();Average.Clear();Board.Reset();
-                        LastTarget=Goal=null;FullSpeedDemand=false;Rate=FanRamp.Daily;
-                        Files.Log("THERMAL_AUTO: critical temperature and insufficient RPM; firmware cooling. CPU="+snapshot.Cpu+" GPU="+snapshot.Gpu);
-                    }
-                    Note="极端温度保护：已交回固件；温度持续回落 30 秒后重新采样。";
-                    return;
-                }
-                if(released) {
-                    BeginStartup(feedbackNow);Average.Add(snapshot);
-                    Files.Log("THERMAL_RESUME: fresh sampling after firmware cooling.");
-                }
-                if(balanced)measured.Observe(feedbackNow,snapshot,Config,Average);
-                Rate=FanRamp.Speed(snapshot.Cpu,snapshot.Gpu);
-                bool urgent=CurveConfig.IsFullSpeed(snapshot.Cpu,snapshot.Gpu);
-                bool hold=heat.Run(feedbackNow,snapshot.Cpu,snapshot.Gpu);
-                if(urgent && !FullSpeedDemand)Files.Log("FULL_SPEED_DEMAND: smooth ramp, CPU="+snapshot.Cpu+" GPU="+snapshot.Gpu);
-                FullSpeedDemand=urgent;
-                if(urgent && startup.Phase!=StartupTransition.Stage.Complete) {
-                    startup.Cancel();Files.Log("STARTUP_HOT: using live RPM and bounded full-speed demand.");
-                }
-                StartupTransition.Stage phaseBefore=startup.Phase;
-                double samplingStart=startup.Started;
-                int[] rampTarget=startup.Update(feedbackNow,snapshot,Config);
-                if(startup.Started!=samplingStart) {
-                    Average.Clear();Average.Add(snapshot);Board.Reset();
-                    Files.Log("STARTUP_SAMPLE_RESET: sampling gap; collecting a fresh 30-second window.");
-                }
-                Board.Update(snapshot.Board,Config.BoardEnabled);
-                if(startup.Phase==StartupTransition.Stage.Sampling) {
-                    samplingMinimum.Apply(feedbackNow,snapshot.Fan1,snapshot.Fan2,(fan,rpm)=> {
-                        Files.Mark();Guard.Pulse.Set();Guard.Armed.Set();
-                        Hardware.Write(fan==0?Backend.Fan1Id:Backend.Fan2Id,rpm);
-                        (fan==0?ramp1:ramp2).Applied(seconds(),rpm);
-                        Files.Log("STARTUP_MINIMUM Fan="+(fan+1)+" Target="+rpm+" Actual="+(fan==0?snapshot.Fan1:snapshot.Fan2));
-                    });
-                    Note=startup.Progress(feedbackNow);
-                    return;
-                }
-                bool transition=phaseBefore!=StartupTransition.Stage.Complete;
-                bool transitionEnded=transition && startup.Phase==StartupTransition.Stage.Complete;
-                if(phaseBefore==StartupTransition.Stage.Sampling) {
-                    Files.Log(String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                        "STARTUP_BASELINE Samples={0} AverageCPU={1:F2} AverageGPU={2:F2} AverageFan1={3:F2} AverageFan2={4:F2} EndTarget={5}/{6}",
-                        startup.Count,startup.CpuMean,startup.GpuMean,startup.Fan1Mean,startup.Fan2Mean,startup.EndTarget[0],startup.EndTarget[1]));
-                    Files.Mark();Guard.Pulse.Set();Guard.Armed.Set();
-                }
-                // The first ramp command has no prior manual target. Use the two live RPM
-                // readings as its starting point, including when the laptop starts warm.
-                int[] reference=LastTarget;
-                if(balanced && reference==null)
-                    reference=new[]{Math.Max(1500,Math.Min(4500,BalancedProfile.Round(snapshot.Fan1))),
-                                    Math.Max(1900,Math.Min(4800,BalancedProfile.Round(snapshot.Fan2)))};
-                int[] target=balanced?measured.Demand(Config,transition?rampTarget:null,reference):
-                    (transition?rampTarget:Average.Target(Config,snapshot));
-                if(urgent)target=new [] {4500,4800};
-                else if(hold && LastTarget!=null) {
-                    // Hysteresis prevents a drop but never keeps forcing an acceleration after a transient.
-                    for(int i=0;i<2;i++)target[i]=Math.Max(LastTarget[i],target[i]);
-                }
-                // The optional floor can only increase a demand. All commands
-                // still pass through the regular startup anchor and step budget.
-                Board.Raise(target);
-                Goal=(int[])target.Clone();
-                if(transitionEnded)Files.Log(balanced?"STARTUP_RAMP_END: measured balance profile active.":"STARTUP_RAMP_END: 3-minute average control active.");
-                bool reassert=false;
-                if(LastTarget!=null) {
-                    int previousCount=deviation.Count;
-                    reassert=deviation.Observe(feedbackNow,feedbackNow-lastFan1,feedbackNow-lastFan2,
-                        LastTarget[0],LastTarget[1],snapshot.Fan1,snapshot.Fan2);
-                    string detail=String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                        "Target={0}/{1} Actual={2}/{3} Delta={4}/{5} Count={6} DeviationSeconds={7:F1} TargetAgeSeconds={8:F1} CPU={9} GPU={10} AverageCPU={11:F1} AverageGPU={12:F1}",
-                        LastTarget[0],LastTarget[1],snapshot.Fan1,snapshot.Fan2,
-                        snapshot.Fan1-LastTarget[0],snapshot.Fan2-LastTarget[1],deviation.Count,deviation.Duration,
-                        feedbackNow-targetChangedAt,snapshot.Cpu,snapshot.Gpu,Average.Cpu,Average.Gpu);
-                    if(awaitingFeedback && feedbackNow-targetChangedAt>=10 &&
-                        Math.Abs(snapshot.Fan1-LastTarget[0])<300 && Math.Abs(snapshot.Fan2-LastTarget[1])<300) {
-                        Files.Log("RPM_RECOVERED "+detail);awaitingFeedback=false;lastFeedbackLog=feedbackNow;
-                    } else if(deviation.Count>0 || previousCount>0 || feedbackNow-lastFeedbackLog>=30) {
-                        Files.Log((deviation.Count>0?"RPM_DEVIATION ":previousCount>0?"RPM_DEVIATION_RESET ":"RPM_FEEDBACK ")+detail);
-                        lastFeedbackLog=feedbackNow;
-                    }
-                }
-                if(!transition && LastTarget!=null && target[0]<=LastTarget[0] && target[1]<=LastTarget[1] &&
-                   (target[0]<LastTarget[0] || target[1]<LastTarget[1])) {
-                    if(!downSince.HasValue) downSince=feedbackNow;
-                    if(feedbackNow-downSince.Value<15) target=(int[])LastTarget.Clone();
-                } else downSince=null;
-                target[0]=ramp1.Next(feedbackNow,snapshot.Fan1,target[0],1500,4500,Rate);
-                target[1]=ramp2.Next(feedbackNow,snapshot.Fan2,target[1],1900,4800,Rate);
-                bool different=LastTarget==null || target[0]!=LastTarget[0] || target[1]!=LastTarget[1];
-                if(different) {
-                    if(!Guard.Armed.WaitOne(0)) {Files.Mark();Guard.Pulse.Set();Guard.Armed.Set();}
-                    bool first=LastTarget==null || LastTarget[0]!=target[0] || deviation.Fan1Due;
-                    bool second=LastTarget==null || LastTarget[1]!=target[1] || deviation.Fan2Due;
-                    if(first) {Hardware.Write(Backend.Fan1Id,target[0]);lastFan1=seconds();ramp1.Applied(lastFan1,target[0]);}
-                    if(second) {Hardware.Write(Backend.Fan2Id,target[1]);lastFan2=seconds();ramp2.Applied(lastFan2,target[1]);}
-                    awaitingFeedback=false;
-                    LastTarget=target;lastWrite=feedbackNow;targetChangedAt=feedbackNow;downSince=null;deviation.Wrote(first,second);lastFeedbackLog=double.NegativeInfinity;
-                    Files.Log("Target="+target[0]+"/"+target[1]+" CPU="+snapshot.Cpu+" GPU="+snapshot.Gpu+" AverageCPU="+Average.Cpu.ToString("F1")+" AverageGPU="+Average.Gpu.ToString("F1")+
-                        " Goal="+Goal[0]+"/"+Goal[1]+" Rate="+Rate.ToString("F0")+
-                        (balanced?" BalancedIndex="+CurveTemperature.ToString("F1")+" Guard="+measured.Protecting:""));
-                } else if(reassert && feedbackNow-lastWrite>=6) {
-                    // Keep the current curve, downshift delay, thermal history, recovery marker
-                    // and watchdog. A correction is a nonzero write, never Auto() or BeginStartup().
-                    if(deviation.Fan1Due) {Hardware.Write(Backend.Fan1Id,target[0]);lastFan1=feedbackNow;}
-                    if(deviation.Fan2Due) {Hardware.Write(Backend.Fan2Id,target[1]);lastFan2=feedbackNow;}
-                    Files.Log("RPM_REASSERT Target="+target[0]+"/"+target[1]+" Actual="+snapshot.Fan1+"/"+snapshot.Fan2+
-                        " Fans="+(deviation.Fan1Due?"1":"")+(deviation.Fan2Due?"2":"")+" AwaitingFeedback=True");
-                    awaitingFeedback=true;lastWrite=targetChangedAt=feedbackNow;deviation.Wrote(deviation.Fan1Due,deviation.Fan2Due);lastFeedbackLog=feedbackNow;
-                }
-                Note=urgent?"高温调速：以 2000 RPM/分钟趋近 4500 / 4800 RPM。":startup.Phase==StartupTransition.Stage.Ramping?startup.Progress(feedbackNow):
-                    awaitingFeedback?"曲线控制中（已补发转速指令，等待反馈）":deviation.Count>0?"曲线控制中（正在确认转速偏低）":
-                    balanced?(measured.Protecting?"平衡曲线 · 快速升温保护":"平衡曲线 · 平滑调速中"):"3 分钟均温控制中（降速延迟 15 秒）";
-                Guard.Pulse.Set();
-            } finally {Guard.Gate.ReleaseMutex();}
-        }
-        public void Dispose() {if(Active || Guard.Armed.WaitOne(0)) Restore();}
     }
     public static class LoginStartup {
         public const string Owner="ThinkBookFanCurve21LE";
@@ -1179,9 +657,7 @@ namespace ThinkBookFanCurve {
     public sealed partial class MainForm : Form {
         readonly Label readings=new Label(), status=new Label(), targetText=new Label();
         readonly FeedbackWindow actualState=new FeedbackWindow();
-        readonly CheckBox useBalance=new CheckBox {Text="使用实测平衡曲线",AutoSize=true,Margin=new Padding(22,8,0,0)};
         readonly Label notes=new Label {AutoSize=true,Dock=DockStyle.Fill,Margin=new Padding(0,0,10,0)};
-        CurveConfig customConfig,balancedConfig;
         readonly DataGridView grid=new DataGridView();
         readonly NumericUpDown offset=new NumericUpDown();
         readonly Button start=new Button(), stop=new Button(), save=new Button(), registerStartup=new Button(), removeStartup=new Button();
@@ -1190,14 +666,6 @@ namespace ThinkBookFanCurve {
         string lastInitError;
         readonly Chart chart=new Chart();
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
-        readonly System.Windows.Forms.Timer progressTimer=new System.Windows.Forms.Timer {Interval=100};
-        string displayedProgress;
-        void RefreshProgress() {
-            if(closing || suspended || controller==null || status.Text!=displayedProgress) {progressTimer.Stop();return;}
-            string current=controller.StartupProgress;
-            if(current==null) {progressTimer.Stop();return;}
-            if(current!=displayedProgress)status.Text=displayedProgress=current;
-        }
         Controller controller; Guard guard;
         bool busy,closing,exitRequested;
         bool suspended,resumeAfterSleep;
@@ -1223,7 +691,6 @@ namespace ThinkBookFanCurve {
         void RequestExit() {exitRequested=true;if(!busy)Close();}
         Microsoft.Win32.PowerModeChangedEventHandler powerHandler;
         public MainForm(bool smoke, bool autostart) {
-            progressTimer.Tick+=(a,b)=>RefreshProgress();
             var dispatchHandle=dispatcher.Handle;
             loginLaunch=autostart;
             background=autostart;ShowInTaskbar=!autostart;
@@ -1236,94 +703,10 @@ namespace ThinkBookFanCurve {
             trayMenu.Items.Add("恢复自动并退出",null,(s,e)=>RequestExit());
             tray.ContextMenuStrip=trayMenu;tray.DoubleClick+=(s,e)=>OpenWindow();tray.Visible=true;
 
-            Font=new Font("Microsoft YaHei UI",10);
-            Text="Fan Curve · ThinkBook 16+ 2024";ClientSize=new Size(980,740);
-            StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(740,570);
-            BackColor=Color.FromArgb(247,249,251);DoubleBuffered=true;
-            var viewport=new Panel {Dock=DockStyle.Fill,AutoScroll=true};
-            var root=new TableLayoutPanel {Dock=DockStyle.Top,ColumnCount=1,RowCount=9,Padding=new Padding(18),MinimumSize=new Size(0,650)};
-            for(int i=0;i<9;i++)root.RowStyles.Add(new RowStyle(i==4?SizeType.Percent:SizeType.AutoSize,i==4?100:0));
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            viewport.Controls.Add(root);
-            viewport.ClientSizeChanged+=(s,e)=>root.Height=Math.Max(root.MinimumSize.Height,viewport.ClientSize.Height);
-            Controls.Add(viewport);
-            var heading=new Label {Text="温度 → 风扇转速",AutoSize=true,Font=new Font(Font.FontFamily,17,FontStyle.Bold),Margin=new Padding(0,0,0,5)};
-            var title=new FlowLayoutPanel {AutoSize=true,Dock=DockStyle.Fill,Margin=new Padding(0)};
-            title.Controls.Add(heading);title.Controls.Add(useBalance);
-            AddSensorControls(root,title);
-            root.Controls.Add(title,0,0);
-            readings.AutoSize=true;readings.Font=new Font(Font.FontFamily,11,FontStyle.Bold);readings.Margin=new Padding(0,0,0,8);root.Controls.Add(readings,0,2);
-            targetText.AutoSize=true;targetText.Margin=new Padding(0,0,0,10);root.Controls.Add(targetText,0,3);
-            var middle=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
-            middle.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,59));middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,41));
-            root.Controls.Add(middle,0,4);
-            chart.Dock=DockStyle.Fill;chart.BackColor=BackColor;chart.Margin=new Padding(0,0,12,0);
-            var area=new ChartArea("curve");
-            area.AxisX.Minimum=30;area.AxisX.Maximum=110;area.AxisX.Interval=10;area.AxisX.Title="用于曲线的温度 (°C)";
-            area.AxisY.Minimum=1000;area.AxisY.Maximum=5000;area.AxisY.Interval=1000;area.AxisY.Title="目标 RPM";
-            area.BackColor=Color.White;
-            area.AxisX.MajorGrid.LineColor=area.AxisY.MajorGrid.LineColor=Color.FromArgb(225,231,235);
-            chart.ChartAreas.Add(area);chart.Legends.Add(new Legend {Docking=Docking.Top});
-            foreach(string name in new [] {"风扇 1","风扇 2"}) {
-                var series=new Series(name) {ChartType=SeriesChartType.Line,BorderWidth=3,MarkerStyle=MarkerStyle.Circle,MarkerSize=7};
-                series.Color=name=="风扇 1"?Color.Teal:Color.MediumPurple;chart.Series.Add(series);
-            }
-            middle.Controls.Add(chart,0,0);
-            var right=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=new Padding(0)};
-            right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            right.RowStyles.Add(new RowStyle(SizeType.Percent,100));right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            middle.Controls.Add(right,1,0);
-            grid.Dock=DockStyle.Fill;grid.Margin=new Padding(0,0,0,8);
-            grid.AllowUserToAddRows=false;grid.AllowUserToDeleteRows=false;grid.RowHeadersVisible=false;
-            grid.AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill;grid.BackgroundColor=Color.White;
-            grid.ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            grid.AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells;
-            grid.Columns.Add("temp","温度 °C");grid.Columns[0].ReadOnly=true;grid.Columns.Add("fan1","风扇1 RPM");grid.Columns.Add("fan2","风扇2 RPM");
-            right.Controls.Add(grid,0,0);
-            var editRow=new FlowLayoutPanel {AutoSize=true,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0)};
-            editRow.Controls.Add(new Label {Text="温度偏移",AutoSize=true,Margin=new Padding(0,8,8,0)});
-            offset.Width=65;offset.Minimum=0;offset.Maximum=15;offset.Margin=new Padding(0,3,4,0);editRow.Controls.Add(offset);
-            editRow.Controls.Add(new Label {Text="°C",AutoSize=true,Margin=new Padding(0,8,8,0)});
-            StyleButton(save,"保存曲线",95);editRow.Controls.Add(save);right.Controls.Add(editRow,0,1);
-            var actions=new TableLayoutPanel {AutoSize=true,Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0,10,0,8)};
-            actions.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,59));actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,41));
-            root.Controls.Add(actions,0,5);
-            actions.Controls.Add(notes,0,0);
-            var buttons=new FlowLayoutPanel {AutoSize=true,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0)};
-            StyleButton(start,"启用曲线",118);StyleButton(stop,"恢复自动",118);
-            buttons.Controls.Add(start);buttons.Controls.Add(stop);actions.Controls.Add(buttons,1,0);
-            var startupRow=new FlowLayoutPanel {AutoSize=true,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0,4,0,4)};
-            StyleButton(registerStartup,"注册/更新登录启动",175);StyleButton(removeStartup,"删除登录启动",145);
-            startupRow.Controls.Add(registerStartup);startupRow.Controls.Add(removeStartup);root.Controls.Add(startupRow,0,6);
-            startupStatus.AutoSize=true;startupStatus.Dock=DockStyle.Fill;startupStatus.Margin=new Padding(0,3,0,6);root.Controls.Add(startupStatus,0,7);
-            status.AutoSize=true;status.Dock=DockStyle.Fill;status.MinimumSize=new Size(0,34);status.Margin=new Padding(0,4,0,0);root.Controls.Add(status,0,8);
-            registerStartup.Click+=(s,e)=>StartupAction(()=> {
-                var c=ReadConfig();c.Validate();SaveConfig(c);
-                LoginStartup.Register(LoginStartup.TaskName,Application.ExecutablePath,true,"--autostart");
-                status.Text="已保存曲线并注册登录启动；下次登录约 30 秒后自动接管。";
-            });
-            removeStartup.Click+=(s,e)=>StartupAction(()=> {
-                LoginStartup.Remove(LoginStartup.TaskName);
-                pendingAuto=false;
-                status.Text="登录启动已删除；当前风扇状态不变。";
-            });
-            start.Click+=(s,e)=>RunAction(()=> {
-                if(!CheckPower())return;
-                if(busy) throw new Exception("正在读取温度，请稍后再启用。");
-                CurveConfig c=ReadConfig();c.Validate();
-                SaveConfig(c);gpuRecovery.Cancel();pendingAuto=true;powerGeneration++;
-                startupDeadline=DateTime.UtcNow.AddMinutes(2);UpdateControls();Poll();
-            });
-            stop.Click+=(s,e)=>RunAction(()=> {pendingAuto=false;resumeAfterSleep=false;gpuRecovery.Cancel();battery.CancelResume();if(controller!=null && (!battery.Paused || !battery.Released))controller.Restore();UpdateControls();status.Text=battery.Paused?"电池供电：系统调速；已取消接电后自动接管。":controller==null?"已取消自动接管。":controller.Note;});
-            save.Click+=(s,e)=>RunAction(()=> {var c=ReadConfig();c.Validate();SaveConfig(c);Plot(c);status.Text="曲线已保存；点击启用曲线后才会控制风扇。";});
-            grid.CellEndEdit+=(s,e)=> {try {var c=ReadConfig();c.Validate();Plot(c);} catch(Exception ex) {status.Text=ex.Message;}};
-            LoadConfig();RefreshStartupStatus();
-            useBalance.CheckedChanged+=(s,e)=> {
-                DisplayConfig(useBalance.Checked?balancedConfig:customConfig);
-                status.Text="已切换预览，保存或启用后记住选择。两套曲线分别保存。";
-            };
+            BuildEditor();
+            LoadConfig();
+            RefreshStartupStatus();
+
             initializeSession=()=> {
                 Rectangle available=Screen.FromControl(this).WorkingArea;
                 Size=new Size(Math.Min(Width,available.Width-24),Math.Min(Height,available.Height-24));
@@ -1388,7 +771,7 @@ namespace ThinkBookFanCurve {
                     if(!shutdown) {e.Cancel=true;closing=false;exitRequested=false;OpenWindow();status.Text="自动恢复失败，窗口保持打开："+ex.Message;timer.Start();}
                 }
             };
-            FormClosed+=(s,e)=> {StopBoard(true);if(powerHandler!=null) Microsoft.Win32.SystemEvents.PowerModeChanged-=powerHandler;progressTimer.Dispose();timer.Dispose();tray.Dispose();trayMenu.Dispose();dispatcher.Dispose();if(guard!=null)guard.Dispose();if(controller!=null && !busy)controller.Hardware.Dispose();};
+            FormClosed+=(s,e)=> {StopBoard(true);if(powerHandler!=null) Microsoft.Win32.SystemEvents.PowerModeChanged-=powerHandler;timer.Dispose();tray.Dispose();trayMenu.Dispose();dispatcher.Dispose();if(guard!=null)guard.Dispose();if(controller!=null && !busy)controller.Hardware.Dispose();};
             AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
         }
         static void CollectControls(Control parent,List<Control> result) {foreach(Control child in parent.Controls) {result.Add(child);CollectControls(child,result);}}
@@ -1416,7 +799,7 @@ namespace ThinkBookFanCurve {
                 lastInitError=null;
                 status.Text=pendingAuto?"登录启动：等待有效温度后接管。":
                     (loginLaunch && !savedConfigValid?"自动接管已取消：没有有效的已保存曲线，请保存后重新注册。":
-                    (File.Exists(Files.Marker)?"检测到未恢复记录，请先点击恢复自动。":"当前为监控状态；点击启用曲线才会接管。"));
+                    (File.Exists(Files.Marker)?"检测到未恢复记录，请先点击恢复自动。":"当前为监控状态，点击「开始接管」后调速。"));
                 UpdateControls();
             } catch(Exception ex) {
                 if(controller==null) {if(newGuard!=null)newGuard.Dispose();if(backend!=null)backend.Dispose();}
@@ -1443,11 +826,11 @@ namespace ThinkBookFanCurve {
             if(mode==Microsoft.Win32.PowerModes.Suspend) {
                 if(suspended)return;
                 suspended=true;powerGeneration++;timer.Stop();actualState.Clear();StopBoard(false);
-                resumeAfterSleep=pendingAuto || gpuRecovery.ResumeRequested || battery.ResumeRequested || (controller!=null && (controller.Active || controller.ScheduledPaused));
+                resumeAfterSleep=pendingAuto || gpuRecovery.ResumeRequested || battery.ResumeRequested || (controller!=null && controller.Active);
                 pendingAuto=false;gpuRecovery.Cancel();
                 RunAction(()=> {
                     if(controller!=null)controller.Hardware.PauseGpu();
-                    if(controller!=null && (controller.Active || controller.ScheduledPaused || guard.Armed.WaitOne(0)))controller.Restore();
+                    if(controller!=null && (controller.Active || guard.Armed.WaitOne(0)))controller.Restore();
                     Files.Log("SUSPEND: automatic control; resume intent="+resumeAfterSleep);
                 });
                 return;
@@ -1464,16 +847,16 @@ namespace ThinkBookFanCurve {
         bool CheckPower() {
             bool online=ReadPowerStatus()==PowerLineStatus.Online;
             bool wasPaused=battery.Paused;
-            timer.Interval=online?(controller!=null && controller.Active && controller.Rate>600?1000:2000):3600000;
+            timer.Interval=online?(controller!=null && controller.Active?1000:2000):3600000;
             bool allowed=false,success=false;
             RunAction(()=> {
                 if(!online && boardMonitor!=null)StopBoard(false);
-                allowed=battery.Check(online,pendingAuto || gpuRecovery.ResumeRequested || (controller!=null && (controller.Active || controller.ScheduledPaused)),()=> {
+                allowed=battery.Check(online,pendingAuto || gpuRecovery.ResumeRequested || (controller!=null && controller.Active),()=> {
                     pendingAuto=false;gpuRecovery.Cancel();
                     if(controller!=null) {
                         controller.Hardware.PauseGpu();
-                        if(controller.Active || controller.ScheduledPaused || guard.Armed.WaitOne(0) || File.Exists(Files.Marker))controller.Restore();
-                        controller.Average.Clear();
+                        if(controller.Active || guard.Armed.WaitOne(0) || File.Exists(Files.Marker))controller.Restore();
+
                     } else if(File.Exists(Files.Marker)) {
                         TryInitialize();
                         if(controller==null)throw new Exception("电池模式自动恢复等待硬件接口就绪。");
@@ -1498,8 +881,8 @@ namespace ThinkBookFanCurve {
             if(closing || suspended)return;
             if(exitRequested) {if(!busy)Close();return;}
             if(!CheckPower())return;
-            // Check the schedule before polling, including while a previous read is pending.
-            if(controller!=null && !gpuRecovery.Waiting)RunAction(()=> {controller.ApplySchedule();UpdateControls();if(controller.ScheduledPaused)status.Text=controller.Note;});
+            // Re-evaluate the clock immediately before dispatching a fresh reading.
+            // A schedule transition never releases control or changes the power mode.
             if(busy)return;
             if(!gpuRecovery.Due(sensorClock.Elapsed.TotalSeconds))return;
             if(controller==null) {TryInitialize();if(controller==null)return;}
@@ -1543,9 +926,9 @@ namespace ThinkBookFanCurve {
                                 pendingAuto=false;
                                 RunAction(()=> {
                                     if(File.Exists(Files.Marker))controller.Restore();
-                                    var c=ReadConfig();c.Validate();
+                                    var c=savedPlan.Copy();c.Validate();
                                     controller.Enable(c);controller.Tick(snapshot);ShowSnapshot(snapshot);
-                                    Files.Log("CURVE_ENABLED: profile="+(c.Profile==null?"manual":"measured-balance")+" scheduledPause="+controller.ScheduledPaused);
+                                    Files.Log("CURVE_ENABLED mode="+controller.Mode+" day="+c.Day);
                                 });
                             }
                         } else RunAction(()=>{controller.Tick(snapshot);ShowSnapshot(snapshot);});
@@ -1556,12 +939,12 @@ namespace ThinkBookFanCurve {
         }
         void HandleSensorFailure(Exception failure) {
             actualState.Clear();
-            gpuRecovery.Fail(sensorClock.Elapsed.TotalSeconds,pendingAuto || (controller!=null && (controller.Active || controller.ScheduledPaused)));
+            gpuRecovery.Fail(sensorClock.Elapsed.TotalSeconds,pendingAuto || (controller!=null && controller.Active));
             pendingAuto=false;
             bool released=false;
             RunAction(()=> {
                 if(controller!=null) {
-                    controller.Average.Clear();
+
                     if(controller.Active || guard.Armed.WaitOne(0) || File.Exists(Files.Marker))controller.Restore();
                 }
                 released=true;
@@ -1572,111 +955,6 @@ namespace ThinkBookFanCurve {
             if(released)status.Text=String.Format("{0} {1} 秒后重试；连续 3 次有效读数后{2}。",failure.Message,seconds,gpuRecovery.ResumeRequested?"自动重新采样接管":"恢复监控");
             Files.Log((failure is GpuTemperatureException?"GPU_RETRY: ":"SENSOR_RETRY: ")+failure.Message+" retrySeconds="+seconds+" resume="+gpuRecovery.ResumeRequested+" released="+released);
             UpdateControls();
-        }
-        void ShowSnapshot(Snapshot s) {
-            string observed=actualState.Add(s);
-            DisplayBoard(s.Board,true);
-            readings.Text=String.Format("CPU {0}°C     GPU {1}°C     风扇 1：{2} RPM     风扇 2：{3} RPM",s.Cpu,s.Gpu,s.Fan1,s.Fan2);
-            if(controller.Active && controller.LastTarget!=null) {
-                targetText.Text=String.Format("目标：{0} / {1} RPM    {2}：{3:F1}°C    更新：{4:T}",
-                    controller.LastTarget[0],controller.LastTarget[1],controller.Config.Profile==null?"均温+偏移":"等效温度",controller.CurveTemperature,s.At);
-                status.Text=controller.Note;
-                if(controller.Goal!=null && !controller.FullSpeedDemand && controller.StartupProgress==null &&
-                   (controller.Goal[0]!=controller.LastTarget[0] || controller.Goal[1]!=controller.LastTarget[1]))
-                    status.Text+=" · 期望 "+controller.Goal[0]+"/"+controller.Goal[1]+"，限速 "+controller.Rate.ToString("F0")+" RPM/分钟";
-            } else {
-                string mode=controller.FirmwareCooling?"极端温度保护，固件调速":controller.SamplingFloorActive?"采样最低转速保护":controller.IsSampling?"启动采样，暂由固件调速":"固件自动";
-                targetText.Text="目标："+mode+"    更新："+s.At.ToString("T");
-                if(controller.Active || controller.ScheduledPaused || controller.Note.Contains("偏离"))status.Text=controller.Note;
-            }
-            targetText.Text+="    ·    "+observed;
-            // Refresh only the progress label. Sensor reads and control writes stay on Poll.
-            displayedProgress=controller.StartupProgress;
-            progressTimer.Enabled=displayedProgress!=null;
-            if(displayedProgress!=null)status.Text=displayedProgress;
-        }
-        void UpdateControls() {
-            bool active=(controller!=null && (controller.Active || controller.ScheduledPaused)) || battery.ResumeRequested || pendingAuto || resumeAfterSleep || gpuRecovery.ResumeRequested;
-            grid.Enabled=offset.Enabled=save.Enabled=!active;
-            useBalance.Enabled=balancedConfig!=null && !active;
-            boardToggle.Enabled=!active;
-            start.Enabled=controller!=null && !suspended && !battery.Paused && !active && !File.Exists(Files.Marker);
-            stop.Enabled=controller!=null || active;
-        }
-        CurveConfig ReadConfig() {
-            grid.EndEdit();
-            var c=new CurveConfig {Offset=(int)offset.Value,Points=new List<PointConfig>(),
-                UseBoardFloor=boardToggle.Checked,Profile=useBalance.Checked?balancedConfig.Profile:null};
-            foreach(DataGridViewRow row in grid.Rows) c.Points.Add(new PointConfig {
-                Temperature=Convert.ToDouble(row.Cells[0].Value),
-                Fan1=Convert.ToInt32(row.Cells[1].Value),Fan2=Convert.ToInt32(row.Cells[2].Value)});
-            return c;
-        }
-        void LoadConfig() {
-            customConfig=CurveConfig.Default();
-            var json=new JavaScriptSerializer();
-            if(File.Exists(Files.Config)) {
-                try {
-                    var c=json.Deserialize<CurveConfig>(File.ReadAllText(Files.Config));c.Validate();
-                    if(c.Profile!=null)throw new Exception("自定义配置不可包含拟合模型。");
-                    customConfig=c;savedConfigValid=true;
-                }catch(Exception ex) {status.Text="自定义配置无效："+ex.Message;}
-            }
-            {
-                try {
-                    bool stored=File.Exists(Files.Balanced);
-                    var c=json.Deserialize<CurveConfig>(stored?File.ReadAllText(Files.Balanced):Files.Preset());c.Validate();
-                    if(c.Profile==null)throw new Exception("缺少拟合参数。");
-                    if(!stored && savedConfigValid)c.Profile.Enabled=false;
-                    balancedConfig=c;useBalance.Checked=c.Profile.Enabled;
-                    if(useBalance.Checked)savedConfigValid=true;
-                }catch(Exception ex) {savedConfigValid=false;status.Text="平衡配置无效，已取消自动接管："+ex.Message;}
-            }
-            useBalance.Visible=balancedConfig!=null;
-            DisplayConfig(useBalance.Checked?balancedConfig:customConfig);
-            start.Enabled=stop.Enabled=false;
-        }
-        void DisplayConfig(CurveConfig c) {
-            grid.Rows.Clear();
-            boardToggle.Checked=c.BoardEnabled;
-            offset.Value=c.Offset;
-            foreach(PointConfig p in c.Points) grid.Rows.Add(p.Temperature,p.Fan1,p.Fan2);
-            notes.Text=(c.Profile==null?"3 分钟均温，取 CPU 和 GPU 中较高者。":"平衡模式实测 · CPU 82°C / GPU 74°C 渐进全速。")+
-                "\n每扇日常 148，高温最高 2000 RPM/分钟。\nUTC+8 00:00–10:00 和电池供电由系统调速。";
-            Plot(c);
-        }
-        static void SaveOne(string path,CurveConfig c) {
-            c.Validate();string temporary=path+".tmp";
-            File.WriteAllText(temporary,new JavaScriptSerializer().Serialize(c));
-            if(File.Exists(path))File.Replace(temporary,path,null);
-            else File.Move(temporary,path);
-        }
-        void SaveConfig(CurveConfig c) {
-            bool enable=c.Profile!=null;
-            if(!enable){SaveOne(Files.Config,c);customConfig=c;}
-            if(enable || (balancedConfig!=null && balancedConfig.Profile.Enabled)) {
-                var fit=enable?c:balancedConfig;
-                bool previous=fit.Profile.Enabled;
-                fit.Profile.Enabled=enable;
-                try {SaveOne(Files.Balanced,fit);balancedConfig=fit;}
-                catch {fit.Profile.Enabled=previous;throw;}
-            }
-            savedConfigValid=true;
-        }
-        void Plot(CurveConfig c) {
-            chart.Series[0].Points.Clear();chart.Series[1].Points.Clear();
-            var axis=chart.ChartAreas[0].AxisX;
-            axis.Maximum=c.Profile==null?110:85;axis.Interval=c.Profile==null?10:5;
-            axis.Title=c.Profile==null?"用于曲线的温度 (°C)":"等效温度 (°C) · 基础曲线";
-            if(c.Profile==null) {
-                foreach(PointConfig p in c.Points) {chart.Series[0].Points.AddXY(p.Temperature,p.Fan1);chart.Series[1].Points.AddXY(p.Temperature,p.Fan2);}
-            } else {
-                for(int fan=0;fan<2;fan++)for(double x=30;x<=82;x+=0.25) {
-                    var series=chart.Series[fan];
-                    int i=series.Points.AddXY(x,BalancedProfile.Interpolate(c.Points,x,fan));
-                    if(!c.Points.Any(p=>p.Temperature==x))series.Points[i].MarkerStyle=MarkerStyle.None;
-                }
-            }
         }
     }
     static class Program {
@@ -1693,6 +971,7 @@ namespace ThinkBookFanCurve {
         }
         [STAThread]
         static int Main(string[] args) {
+            if(args.Length==1 && args[0]=="--ipf-reader")return IpfReader.MainReader();
             bool offline=args.Any(a=>a=="--self-test" || a=="--smoke" || a=="--startup-self-test" || a=="--startup-probe");
             if(!offline) {
                 try {Files.UseUserStorage();}
@@ -1704,39 +983,31 @@ namespace ThinkBookFanCurve {
             if(args.Contains("--autostart") || args.Contains("--watchdog"))UseNormalScheduling();
             if(args.Length==3 && args[0]=="--watchdog") return Guard.Watch(int.Parse(args[1]),args[2]);
             if(args.Length>0 && args[0]=="--self-test") {
-                var c=CurveConfig.Default();c.Validate();
-                if(c.Target(54,47)[0]!=2800 || c.Target(54,47)[1]!=3100) return 1;
-                if(c.Target(82,40)[0]!=4500 || c.Target(40,74)[1]!=4800) return 2;
-                if(c.Target(10,10)[0]!=2000 || c.Target(100,90)[1]!=4800) return 3;
-                var average=new TemperatureAverage();
-                DateTime at=new DateTime(2000,1,1);
-                for(int i=0;i<90;i++)average.Add(new Snapshot {Cpu=50,Gpu=40,At=at.AddSeconds(i*2)});
-                int[] spike=average.Target(c,new Snapshot {Cpu=81,Gpu=40,At=at.AddSeconds(180)});
-                if(average.Cpu>51 || spike[0]>=4000) return 5;
-                if(average.Target(c,new Snapshot {Cpu=82,Gpu=40,At=at.AddSeconds(182)})[0]!=4500)return 6;
-                for(int i=92;i<=182;i++)average.Add(new Snapshot {Cpu=70,Gpu=60,At=at.AddSeconds(i*2)});
-                if(average.Cpu!=70 || average.Gpu!=60)return 7;
-                average.Add(new Snapshot {Cpu=40,Gpu=45,At=at.AddSeconds(500)});
-                if(average.Cpu!=40 || average.Gpu!=45)return 12;
-                average.Clear();
-                if(average.Target(c,new Snapshot {Cpu=40,Gpu=74,At=at})[1]!=4800)return 13;
-                c.Offset=0;
-                if(c.Target(81,40)[0]>=4500 || c.Target(40,73)[1]>=4800)return 14;
-                if(c.Target(70,40)[0]>=4500 || c.Target(40,70)[1]>=4800)return 15;
-                var cold=new TemperatureAverage();
-                for(int i=0;i<90;i++)cold.Add(new Snapshot {Cpu=50,Gpu=40,At=at.AddSeconds(i*2)});
-                if(cold.Target(c,new Snapshot {Cpu=81,Gpu=73,At=at.AddSeconds(180)})[0]>=4500)return 16;
-                if(cold.Target(c,new Snapshot {Cpu=50,Gpu=74,At=at.AddSeconds(182)})[1]!=4800)return 17;
-                if(c.Points.Count!=9 || c.Points[8].Temperature!=110)return 18;
-                var invalid=CurveConfig.Default();invalid.Points.RemoveAt(4);
-                bool missingRejected=false;try {invalid.Validate();}catch {missingRejected=true;}if(!missingRejected)return 19;
-                invalid=CurveConfig.Default();invalid.Points[7].Fan1=4400;
-                bool maxRejected=false;try {invalid.Validate();}catch {maxRejected=true;}if(!maxRejected)return 20;
-                bool rejected=false;try {c.Points[2].Temperature=40;c.Validate();} catch {rejected=true;}
-                if(!rejected)return 4;
-                File.WriteAllText(Path.Combine(Files.Dir,"curve-self-test.txt"),"PASS: interpolation, positive offset, emergency maximum, endpoint clamp, invalid curve rejection, rolling 180-second window, boost smoothing, CPU82/GPU74 instantaneous override and below-threshold boundaries, 9 fixed nodes 30-110, startup and gap reset. No hardware access.");
-                return 0;
+                try {
+                    PlanSelfCheck.Verify();
+                    File.WriteAllText(Path.Combine(Files.Dir,"curve-self-test.txt"),
+                        "PASS: four groups, five inputs, day/night modes, thermal hysteresis, target floors and custom trigger. No hardware access.");
+                    return 0;
+                } catch(Exception e) {
+                    File.WriteAllText(Path.Combine(Files.Dir,"curve-self-test.txt"),e.ToString());return 1;
+                }
             }
+            if(args.Length>0 && args[0]=="--startup-self-test") {
+                try {return LoginStartup.SelfTest()?0:1;}
+                catch(Exception ex) {File.WriteAllText(Path.Combine(Files.Dir,"startup-self-test.txt"),ex.ToString());return 1;}
+            }
+            bool controlsHardware=!args.Contains("--smoke");
+            bool primary;
+            using(var exclusive=new Mutex(true,controlsHardware?@"Global\FanCurve21LE.Single":null,out primary)) {
+                if(!primary) {
+                    if(!args.Contains("--autostart") && !args.Contains("--tray"))MessageBox.Show("FanCurve 正在运行，请从托盘打开。");
+                    return args.Contains("--autostart") || args.Contains("--tray")?0:2;
+                }
+                try {return Run(args);}finally{exclusive.ReleaseMutex();}
+            }
+        }
+        static int Run(string[] args) {
+            bool offline=args.Contains("--smoke") || args.Contains("--startup-probe");
             if(args.Length>0 && (args[0]=="--hardware-test" || args[0]=="--watchdog-test")) {
                 Backend.CheckMachine();
                 bool testOwned;
@@ -1759,8 +1030,8 @@ namespace ThinkBookFanCurve {
                             }
                             var controller=new Controller(backend,guard);
                             try {
-                                var config=CurveConfig.Default(); controller.Enable(config); controller.Tick(initial);
-                                // Exercise the same 30s sampling and 60s transition as the actual app.
+                                var config=FanPlan.New(); controller.Enable(config); controller.Tick(initial);
+                                // Observe the selected temperature slots for a sustained interval.
                                 var startupWait=Stopwatch.StartNew();
                                 while(startupWait.Elapsed.TotalSeconds<94) {Thread.Sleep(2000);controller.Tick(backend.ReadSnapshot());}
                                 int[] expected=(int[])controller.LastTarget.Clone();
@@ -1775,10 +1046,6 @@ namespace ThinkBookFanCurve {
                         }
                     } finally {testLock.ReleaseMutex();}
                 }
-            }
-            if(args.Length>0 && args[0]=="--startup-self-test") {
-                try {return LoginStartup.SelfTest()?0:1;}
-                catch(Exception ex) {File.WriteAllText(Path.Combine(Files.Dir,"startup-self-test.txt"),ex.ToString());return 1;}
             }
             bool smoke=args.Length>0 && args[0]=="--smoke";
             if(smoke) Application.ThreadException+=(sender,error)=> {File.WriteAllText(Path.Combine(Files.Dir,"curve-layout-error.txt"),error.Exception.ToString());Environment.Exit(1);};

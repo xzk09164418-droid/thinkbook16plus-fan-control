@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1272" height="1390" viewBox="0 0 1272 1390" role="img" aria-labelledby="title desc">
+<title id="title">原厂平衡与自定义供电区参考曲线</title><desc id="desc">四组双风扇请求，实线升温，虚线降温，橙色点线为夜间最低转速。</desc>
+<rect x="0" y="0" width="1272" height="1390" rx="0" fill="#f0f5f6"/>
+<g font-family="Segoe UI, Microsoft YaHei UI, Arial, sans-serif">
+<text x="38" y="51" fill="#122d43" font-size="32" font-weight="700" text-anchor="start">四组风扇曲线</text>
+<text x="38" y="83" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">ThinkBook 16+ 2024  /  21LE  ·  原厂平衡候选表 0x50</text>
+<path d="M585 51h33" stroke="#00796d" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<text x="626" y="57" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">扇 1</text>
+<path d="M690 51h33" stroke="#7051b6" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<text x="731" y="57" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">扇 2</text>
+<path d="M796 51h33" stroke="#41596e" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<text x="837" y="57" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">升温</text>
+<path d="M902 51h33" stroke="#41596e" stroke-width="3" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<text x="943" y="57" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">降温</text>
+<path d="M1015 51h33" stroke="#b3570a" stroke-width="3" fill="none" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<text x="1056" y="57" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">夜间最低 2200 RPM</text>
+<rect x="32" y="108" width="595" height="352" rx="16" fill="#ffffff"/>
+<text x="55" y="145" fill="#00796d" font-size="17" font-weight="600" text-anchor="start">01</text>
+<text x="93" y="146" fill="#132e43" font-size="22" font-weight="700" text-anchor="start">CPU</text>
+<text x="597" y="144" fill="#5b7486" font-size="15" font-weight="400" text-anchor="end">请求 RPM</text>
+<path d="M109.0 399.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="404.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">0</text>
+<path d="M109.0 344.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="349.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">1000</text>
+<path d="M109.0 289.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="294.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">2000</text>
+<path d="M109.0 234.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="239.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">3000</text>
+<path d="M109.0 179.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="184.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">4000</text>
+<path d="M109.0 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="109.0" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">50°</text>
+<path d="M189.5 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="189.5" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">60°</text>
+<path d="M270.0 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="270.0" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">70°</text>
+<path d="M350.5 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="350.5" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">80°</text>
+<path d="M431.0 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="431.0" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">90°</text>
+<path d="M511.5 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="511.5" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">100°</text>
+<path d="M592.0 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="592.0" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">110°</text>
+<path d="M109.0 278.0H592.0" stroke="#b3570a" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<path d="M109.0 399.0H310.2V316.5H350.5V267.0H390.8V212.0H592.0" stroke="#00796d" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M109.0 399.0H350.5V316.5H390.8V267.0H431.0V212.0H592.0" stroke="#00796d" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<path d="M109.0 399.0H310.2V294.5H350.5V250.5H390.8V195.5H592.0" stroke="#7051b6" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M109.0 399.0H350.5V294.5H390.8V250.5H431.0V195.5H592.0" stroke="#7051b6" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<rect x="645" y="108" width="595" height="352" rx="16" fill="#ffffff"/>
+<text x="668" y="145" fill="#00796d" font-size="17" font-weight="600" text-anchor="start">02</text>
+<text x="706" y="146" fill="#132e43" font-size="22" font-weight="700" text-anchor="start">独显与显卡供电</text>
+<text x="1210" y="144" fill="#5b7486" font-size="15" font-weight="400" text-anchor="end">请求 RPM</text>
+<path d="M722.0 399.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="404.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">0</text>
+<path d="M722.0 344.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="349.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">1000</text>
+<path d="M722.0 289.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="294.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">2000</text>
+<path d="M722.0 234.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="239.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">3000</text>
+<path d="M722.0 179.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="184.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">4000</text>
+<path d="M722.0 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="722.0" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">50°</text>
+<path d="M802.5 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="802.5" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">60°</text>
+<path d="M883.0 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="883.0" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">70°</text>
+<path d="M963.5 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="963.5" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">80°</text>
+<path d="M1044.0 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1044.0" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">90°</text>
+<path d="M1124.5 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1124.5" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">100°</text>
+<path d="M1205.0 399.0V179.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1205.0" y="427" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">110°</text>
+<path d="M722.0 278.0H1205.0" stroke="#b3570a" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<path d="M722.0 399.0H883.0V278.0H923.2V228.5H963.5V212.0H1205.0" stroke="#00796d" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M722.0 399.0H963.5V278.0H1003.8V228.5H1044.0V212.0H1205.0" stroke="#00796d" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<path d="M722.0 399.0H883.0V261.5H923.2V212.0H963.5V195.5H1205.0" stroke="#7051b6" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M722.0 399.0H963.5V261.5H1003.8V212.0H1044.0V195.5H1205.0" stroke="#7051b6" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<rect x="32" y="478" width="595" height="352" rx="16" fill="#ffffff"/>
+<text x="55" y="515" fill="#00796d" font-size="17" font-weight="600" text-anchor="start">03</text>
+<text x="93" y="516" fill="#132e43" font-size="22" font-weight="700" text-anchor="start">5V 区</text>
+<text x="597" y="514" fill="#5b7486" font-size="15" font-weight="400" text-anchor="end">请求 RPM</text>
+<path d="M109.0 769.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="774.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">0</text>
+<path d="M109.0 714.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="719.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">1000</text>
+<path d="M109.0 659.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="664.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">2000</text>
+<path d="M109.0 604.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="609.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">3000</text>
+<path d="M109.0 549.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="554.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">4000</text>
+<path d="M109.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="109.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">20°</text>
+<path d="M189.5 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="189.5" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">30°</text>
+<path d="M270.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="270.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">40°</text>
+<path d="M350.5 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="350.5" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">50°</text>
+<path d="M431.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="431.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">60°</text>
+<path d="M511.5 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="511.5" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">70°</text>
+<path d="M592.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="592.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">80°</text>
+<path d="M109.0 648.0H592.0" stroke="#b3570a" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<path d="M109.0 769.0H229.8V648.0H270.0V598.5H310.2V582.0H592.0" stroke="#00796d" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M109.0 769.0H310.2V648.0H350.5V598.5H390.8V582.0H592.0" stroke="#00796d" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<path d="M109.0 769.0H229.8V631.5H270.0V582.0H310.2V565.5H592.0" stroke="#7051b6" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M109.0 769.0H310.2V631.5H350.5V582.0H390.8V565.5H592.0" stroke="#7051b6" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<rect x="645" y="478" width="595" height="352" rx="16" fill="#ffffff"/>
+<text x="668" y="515" fill="#00796d" font-size="17" font-weight="600" text-anchor="start">04</text>
+<text x="706" y="516" fill="#132e43" font-size="22" font-weight="700" text-anchor="start">CPU 供电</text>
+<text x="1210" y="514" fill="#5b7486" font-size="15" font-weight="400" text-anchor="end">请求 RPM</text>
+<path d="M722.0 769.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="774.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">0</text>
+<path d="M722.0 714.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="719.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">1000</text>
+<path d="M722.0 659.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="664.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">2000</text>
+<path d="M722.0 604.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="609.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">3000</text>
+<path d="M722.0 549.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="554.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">4000</text>
+<path d="M722.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="722.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">30°</text>
+<path d="M791.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="791.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">40°</text>
+<path d="M860.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="860.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">50°</text>
+<path d="M929.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="929.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">60°</text>
+<path d="M998.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="998.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">70°</text>
+<path d="M1067.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1067.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">80°</text>
+<path d="M1136.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1136.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">90°</text>
+<path d="M1205.0 769.0V549.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1205.0" y="797" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">100°</text>
+<path d="M722.0 648.0H1205.0" stroke="#b3570a" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<path d="M722.0 769.0H832.4V686.5H846.2V670.0H866.9V664.5H929.0V648.0H949.7V615.0H963.5V582.0H1205.0" stroke="#00796d" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M722.0 769.0H846.2V686.5H860.0V670.0H880.7V664.5H956.6V648.0H970.4V615.0H984.2V582.0H1205.0" stroke="#00796d" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<path d="M722.0 769.0H832.4V664.5H846.2V653.5H866.9V648.0H929.0V631.5H949.7V598.5H963.5V565.5H1205.0" stroke="#7051b6" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M722.0 769.0H846.2V664.5H860.0V653.5H880.7V648.0H956.6V631.5H970.4V598.5H984.2V565.5H1205.0" stroke="#7051b6" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<rect x="32" y="958" width="595" height="352" rx="16" fill="#ffffff"/>
+<text x="55" y="995" fill="#00796d" font-size="17" font-weight="600" text-anchor="start">03</text>
+<text x="93" y="996" fill="#132e43" font-size="22" font-weight="700" text-anchor="start">5V 区</text>
+<text x="597" y="994" fill="#5b7486" font-size="15" font-weight="400" text-anchor="end">请求 RPM</text>
+<path d="M109.0 1249.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="1254.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">3000</text>
+<path d="M109.0 1194.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="1199.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">3500</text>
+<path d="M109.0 1139.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="1144.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">4000</text>
+<path d="M109.0 1084.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="1089.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">4500</text>
+<path d="M109.0 1029.0H592.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="95" y="1034.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">5000</text>
+<path d="M109.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="109.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">20°</text>
+<path d="M189.5 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="189.5" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">30°</text>
+<path d="M270.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="270.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">40°</text>
+<path d="M350.5 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="350.5" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">50°</text>
+<path d="M431.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="431.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">60°</text>
+<path d="M511.5 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="511.5" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">70°</text>
+<path d="M592.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="592.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">80°</text>
+<path d="M109.0 1227.0H310.2V1084.0H592.0" stroke="#00796d" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M109.0 1227.0H390.8V1084.0H592.0" stroke="#00796d" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<path d="M109.0 1227.0H270.0V1205.0H310.2V1051.0H592.0" stroke="#7051b6" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M109.0 1227.0H350.5V1205.0H390.8V1051.0H592.0" stroke="#7051b6" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<rect x="645" y="958" width="595" height="352" rx="16" fill="#ffffff"/>
+<text x="668" y="995" fill="#00796d" font-size="17" font-weight="600" text-anchor="start">04</text>
+<text x="706" y="996" fill="#132e43" font-size="22" font-weight="700" text-anchor="start">CPU 供电</text>
+<text x="1210" y="994" fill="#5b7486" font-size="15" font-weight="400" text-anchor="end">请求 RPM</text>
+<path d="M722.0 1249.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="1254.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">3000</text>
+<path d="M722.0 1194.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="1199.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">3500</text>
+<path d="M722.0 1139.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="1144.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">4000</text>
+<path d="M722.0 1084.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="1089.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">4500</text>
+<path d="M722.0 1029.0H1205.0" stroke="#dfe8ed" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="708" y="1034.0" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="end">5000</text>
+<path d="M722.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="722.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">30°</text>
+<path d="M791.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="791.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">40°</text>
+<path d="M860.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="860.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">50°</text>
+<path d="M929.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="929.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">60°</text>
+<path d="M998.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="998.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">70°</text>
+<path d="M1067.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1067.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">80°</text>
+<path d="M1136.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1136.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">90°</text>
+<path d="M1205.0 1249.0V1029.0" stroke="#e8eff1" stroke-width="1" fill="none" stroke-linejoin="round"/>
+<text x="1205.0" y="1277" fill="#3d5b6e" font-size="15" font-weight="400" text-anchor="middle">100°</text>
+<path d="M722.0 1227.0H887.6V1205.0H901.4V1161.0H915.2V1128.0H929.0V1084.0H1205.0" stroke="#00796d" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M722.0 1227.0H901.4V1205.0H915.2V1161.0H929.0V1128.0H942.8V1084.0H1205.0" stroke="#00796d" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<path d="M722.0 1227.0H887.6V1172.0H901.4V1128.0H915.2V1106.0H929.0V1051.0H1205.0" stroke="#7051b6" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<path d="M722.0 1227.0H901.4V1172.0H915.2V1128.0H929.0V1106.0H942.8V1051.0H1205.0" stroke="#7051b6" stroke-width="3.2" fill="none" stroke-linejoin="round"/>
+<text x="37" y="885" fill="#132e43" font-size="27" font-weight="700" text-anchor="start">自定义 · 供电区初始值</text>
+<text x="37" y="921" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">极客模式候选表 0xE0  ·  每扇最低 3200 RPM  ·  下方纵轴从 3000 RPM 起</text>
+<path d="M730 887h33" stroke="#00796d" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<text x="771" y="893" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">扇 1</text>
+<path d="M844 887h33" stroke="#7051b6" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<text x="885" y="893" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">扇 2</text>
+<path d="M954 887h33" stroke="#41596e" stroke-width="3" fill="none" stroke-linejoin="round"/>
+<text x="995" y="893" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">升温</text>
+<path d="M1070 887h33" stroke="#41596e" stroke-width="3" fill="none" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<text x="1111" y="893" fill="#3f596b" font-size="17" font-weight="400" text-anchor="start">降温</text>
+<text x="37" y="1352" fill="#354f62" font-size="17" font-weight="400" text-anchor="start">横轴为各路判档温度（°C）。五路分别判断，每扇取最大请求。图中 0 表示该路无请求，接管时不下发零转速。</text>
+</g></svg>

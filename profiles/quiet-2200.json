@@ -1,60 +1,275 @@
 {
+  "Version": 1,
+  "Day": "factory",
   "Offset": 0,
-  "Points": [
-    {
-      "Temperature": 30,
-      "Fan1": 2200,
-      "Fan2": 2200
-    },
-    {
-      "Temperature": 65,
-      "Fan1": 2200,
-      "Fan2": 2200
-    },
-    {
-      "Temperature": 72,
-      "Fan1": 2200,
-      "Fan2": 2200
-    },
-    {
-      "Temperature": 73,
-      "Fan1": 2200,
-      "Fan2": 2300
-    },
-    {
-      "Temperature": 74,
-      "Fan1": 2300,
-      "Fan2": 2600
-    },
-    {
-      "Temperature": 76,
-      "Fan1": 3100,
-      "Fan2": 3400
-    },
-    {
-      "Temperature": 78,
-      "Fan1": 3800,
-      "Fan2": 4100
-    },
-    {
-      "Temperature": 80,
-      "Fan1": 4300,
-      "Fan2": 4600
-    },
-    {
-      "Temperature": 82,
-      "Fan1": 4400,
-      "Fan2": 4700
-    }
-  ],
-  "Profile": {
-    "Version": 1,
-    "Enabled": true,
-    "Kind": "max",
-    "Lead": 8,
-    "Weight": 0.9,
-    "Pre": 3,
-    "Up": 15,
-    "Down": 20
-  }
+  "Groups": [
+    [
+      {
+        "Enter": 0,
+        "Leave": 0,
+        "First": 0,
+        "Second": 0
+      },
+      {
+        "Enter": 80,
+        "Leave": 75,
+        "First": 1500,
+        "Second": 1900
+      },
+      {
+        "Enter": 80,
+        "Leave": 75,
+        "First": 1500,
+        "Second": 1900
+      },
+      {
+        "Enter": 80,
+        "Leave": 75,
+        "First": 1500,
+        "Second": 1900
+      },
+      {
+        "Enter": 85,
+        "Leave": 80,
+        "First": 2400,
+        "Second": 2700
+      },
+      {
+        "Enter": 85,
+        "Leave": 80,
+        "First": 2400,
+        "Second": 2700
+      },
+      {
+        "Enter": 85,
+        "Leave": 80,
+        "First": 2400,
+        "Second": 2700
+      },
+      {
+        "Enter": 90,
+        "Leave": 85,
+        "First": 3400,
+        "Second": 3700
+      },
+      {
+        "Enter": 90,
+        "Leave": 88,
+        "First": 3400,
+        "Second": 3700
+      },
+      {
+        "Enter": 110,
+        "Leave": 90,
+        "First": 3400,
+        "Second": 3700
+      }
+    ],
+    [
+      {
+        "Enter": 0,
+        "Leave": 0,
+        "First": 0,
+        "Second": 0,
+        "VrEnter": 0,
+        "VrLeave": 0
+      },
+      {
+        "Enter": 80,
+        "Leave": 70,
+        "First": 2200,
+        "Second": 2500,
+        "VrEnter": 80,
+        "VrLeave": 70
+      },
+      {
+        "Enter": 80,
+        "Leave": 70,
+        "First": 2200,
+        "Second": 2500,
+        "VrEnter": 80,
+        "VrLeave": 70
+      },
+      {
+        "Enter": 80,
+        "Leave": 70,
+        "First": 2200,
+        "Second": 2500,
+        "VrEnter": 80,
+        "VrLeave": 70
+      },
+      {
+        "Enter": 85,
+        "Leave": 75,
+        "First": 3100,
+        "Second": 3400,
+        "VrEnter": 85,
+        "VrLeave": 75
+      },
+      {
+        "Enter": 85,
+        "Leave": 75,
+        "First": 3100,
+        "Second": 3400,
+        "VrEnter": 85,
+        "VrLeave": 75
+      },
+      {
+        "Enter": 85,
+        "Leave": 75,
+        "First": 3100,
+        "Second": 3400,
+        "VrEnter": 85,
+        "VrLeave": 75
+      },
+      {
+        "Enter": 90,
+        "Leave": 80,
+        "First": 3400,
+        "Second": 3700,
+        "VrEnter": 90,
+        "VrLeave": 80
+      },
+      {
+        "Enter": 90,
+        "Leave": 85,
+        "First": 3400,
+        "Second": 3700,
+        "VrEnter": 90,
+        "VrLeave": 85
+      },
+      {
+        "Enter": 95,
+        "Leave": 90,
+        "First": 3400,
+        "Second": 3700,
+        "VrEnter": 94,
+        "VrLeave": 89
+      }
+    ],
+    [
+      {
+        "Enter": 0,
+        "Leave": 0,
+        "First": 0,
+        "Second": 0
+      },
+      {
+        "Enter": 45,
+        "Leave": 35,
+        "First": 2200,
+        "Second": 2500
+      },
+      {
+        "Enter": 45,
+        "Leave": 35,
+        "First": 2200,
+        "Second": 2500
+      },
+      {
+        "Enter": 45,
+        "Leave": 35,
+        "First": 2200,
+        "Second": 2500
+      },
+      {
+        "Enter": 50,
+        "Leave": 40,
+        "First": 3100,
+        "Second": 3400
+      },
+      {
+        "Enter": 50,
+        "Leave": 40,
+        "First": 3100,
+        "Second": 3400
+      },
+      {
+        "Enter": 50,
+        "Leave": 40,
+        "First": 3100,
+        "Second": 3400
+      },
+      {
+        "Enter": 55,
+        "Leave": 45,
+        "First": 3400,
+        "Second": 3700
+      },
+      {
+        "Enter": 55,
+        "Leave": 50,
+        "First": 3400,
+        "Second": 3700
+      },
+      {
+        "Enter": 80,
+        "Leave": 70,
+        "First": 3400,
+        "Second": 3700
+      }
+    ],
+    [
+      {
+        "Enter": 0,
+        "Leave": 0,
+        "First": 0,
+        "Second": 0
+      },
+      {
+        "Enter": 48,
+        "Leave": 46,
+        "First": 1500,
+        "Second": 1900
+      },
+      {
+        "Enter": 50,
+        "Leave": 48,
+        "First": 1800,
+        "Second": 2100
+      },
+      {
+        "Enter": 53,
+        "Leave": 51,
+        "First": 1900,
+        "Second": 2200
+      },
+      {
+        "Enter": 64,
+        "Leave": 60,
+        "First": 2200,
+        "Second": 2500
+      },
+      {
+        "Enter": 66,
+        "Leave": 63,
+        "First": 2800,
+        "Second": 3100
+      },
+      {
+        "Enter": 68,
+        "Leave": 65,
+        "First": 3400,
+        "Second": 3700
+      },
+      {
+        "Enter": 76,
+        "Leave": 70,
+        "First": 3400,
+        "Second": 3700
+      },
+      {
+        "Enter": 80,
+        "Leave": 75,
+        "First": 3400,
+        "Second": 3700
+      },
+      {
+        "Enter": 90,
+        "Leave": 82,
+        "First": 3400,
+        "Second": 3700
+      }
+    ]
+  ]
 }
