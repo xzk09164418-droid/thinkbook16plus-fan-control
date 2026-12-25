@@ -48,7 +48,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Creating draft release failed' }
           }
           $assets = @(Get-ChildItem dist -File | Where-Object { $_.Extension -eq '.zip' -or $_.Name -eq 'SHA256SUMS.txt' } | ForEach-Object FullName)
-          if ($assets.Count -ne 2) { throw 'Expected ZIP and SHA256SUMS.txt' }
+          if ($assets.Count -ne 3) { throw 'Expected app ZIP, policy ZIP and SHA256SUMS.txt' }
           gh release upload $version @assets --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed; release remains a draft' }
           gh release edit $version --draft=false --latest

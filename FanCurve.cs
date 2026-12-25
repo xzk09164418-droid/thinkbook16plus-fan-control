@@ -13,14 +13,17 @@ using System.Windows.Forms;
 using System.Windows.Forms.DataVisualization.Charting;
 using System.Web.Script.Serialization;
 
+#if !POLICY_PACKAGE
 [assembly:System.Reflection.AssemblyTitle("FanCurve")]
-[assembly:System.Reflection.AssemblyVersion("0.4.2.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.4.2.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.5.0.0")]
+#endif
 
 namespace ThinkBookFanCurve {
     public sealed class Snapshot {
         internal BoardFrame Board;
         internal string PlatformMode;
+        internal int WindowsChoice=-1;
         public int Cpu, Gpu, Fan1, Fan2;
         public DateTime At;
     }
@@ -354,7 +357,8 @@ namespace ThinkBookFanCurve {
             int cpu=Read(CpuId), fan1=Read(Fan1Id), fan2=Read(Fan2Id);
             if(cpu<10 || cpu>110 || gpu<10 || gpu>105 || fan1<0 || fan1>6500 || fan2<0 || fan2>6500)
                 throw new Exception("温度或转速读数超出合理范围。");
-            return new Snapshot {Cpu=cpu,Gpu=gpu,Fan1=fan1,Fan2=fan2,PlatformMode=PlatformState.Read(),At=DateTime.Now};
+            return new Snapshot {Cpu=cpu,Gpu=gpu,Fan1=fan1,Fan2=fan2,PlatformMode=PlatformState.Read(),
+                WindowsChoice=ModeLink.WindowsChoice(),At=DateTime.Now};
         }
         public void Dispose() {PauseGpu();lock(sync) {if(device!=null) {device.Dispose();device=null;}}}
     }
@@ -398,8 +402,11 @@ namespace ThinkBookFanCurve {
                 File.AppendAllText(LogPath,DateTime.Now.ToString("o")+" "+message+Environment.NewLine);
             } catch {}
         }
-        public static void Mark() {
-            File.WriteAllText(Marker,"{\"Model\":\"21LE\",\"BIOS\":\"NJCN66WW\",\"ManualControlMayBeActive\":true}");
+        public static void Mark(string owner=null) {
+            Guid id;
+            string token=owner!=null && Guid.TryParseExact(owner.Substring(owner.LastIndexOf('.')+1),"N",out id)?
+                ",\"Session\":\""+id.ToString("N")+"\"":"";
+            File.WriteAllText(Marker,"{\"Model\":\"21LE\",\"BIOS\":\"NJCN66WW\",\"ManualControlMayBeActive\":true"+token+"}");
         }
         public static void Clear() {
             if(File.Exists(Marker))File.Delete(Marker);
@@ -408,14 +415,17 @@ namespace ThinkBookFanCurve {
         }
     }
     public sealed class Guard : IDisposable {
-        public readonly EventWaitHandle Pulse, Armed, Fault, Ready, Stop;
+        public readonly EventWaitHandle Pulse, Armed, Fault, Ready, Stop, PolicyBeat;
         public readonly Mutex Gate;
         public Process Child;
         readonly string name;
+        internal string EventBase {get{return name;}}
+        internal bool Paired {get;private set;}
         public Guard(string eventBase):this(eventBase,@"Global\FanCurve21LE.Hardware") {}
         internal Guard(string eventBase,string gateName) {
             name=eventBase;
             Pulse=new EventWaitHandle(false,EventResetMode.AutoReset,name+".pulse");
+            PolicyBeat=new EventWaitHandle(false,EventResetMode.AutoReset,name+".policy");
             Armed=new EventWaitHandle(false,EventResetMode.ManualReset,name+".armed");
             Fault=new EventWaitHandle(false,EventResetMode.ManualReset,name+".fault");
             Ready=new EventWaitHandle(false,EventResetMode.ManualReset,name+".ready");
@@ -426,23 +436,32 @@ namespace ThinkBookFanCurve {
             try {return Gate.WaitOne(milliseconds);} catch(AbandonedMutexException) {return true;}
         }
         public void Start() {
-            Ready.Reset();Stop.Reset();
-            string exe=Application.ExecutablePath;
-            Child=Process.Start(new ProcessStartInfo(exe,"--watchdog "+Process.GetCurrentProcess().Id+" "+name) {
-                UseShellExecute=false,CreateNoWindow=true
-            });
+            Ready.Reset();Stop.Reset();PolicyBeat.Reset();
+            using(var companion=PolicyPair.OpenInstalled()){
+                Paired=companion!=null;
+                string exe=Paired?companion.Name:Application.ExecutablePath;
+                Child=Process.Start(new ProcessStartInfo(exe,"--watchdog "+Process.GetCurrentProcess().Id+" "+name) {
+                    UseShellExecute=false,CreateNoWindow=true
+                });
+            }
             if(!Ready.WaitOne(5000) || Child.HasExited) throw new Exception("异常退出保护进程未能启动。");
         }
         public bool Alive {get {return Child!=null && !Child.HasExited;}}
+        internal void StopReleased() {
+            if(Child==null || Armed.WaitOne(0))return;
+            Stop.Set();
+            if(!Child.WaitForExit(4500))throw new TimeoutException("正在等待看护完成还原，请稍后重试。");
+            Child.Dispose();Child=null;Paired=false;
+        }
         public static int WaitForActivity(bool armed,WaitHandle pulse,WaitHandle parentExited,WaitHandle stop,WaitHandle arm) {
             // Observe Arm itself: a pulse can be consumed just before the caller arms the watchdog.
             return WaitHandle.WaitAny(armed?new [] {pulse,parentExited,stop}:new [] {pulse,parentExited,stop,arm},armed?500:Timeout.Infinite);
         }
-        public static int Watch(int parentId,string eventBase) {
-            try {return WatchWithGate(parentId,eventBase,@"Global\FanCurve21LE.Hardware");}
+        public static int Watch(int parentId,string eventBase,bool policy=false) {
+            try {return WatchWithGate(parentId,eventBase,@"Global\FanCurve21LE.Hardware",policy);}
             finally {OemTrace.CleanAfterExit();}
         }
-        internal static int WatchWithGate(int parentId,string eventBase,string gateName) {
+        internal static int WatchWithGate(int parentId,string eventBase,string gateName,bool policy=false) {
             // A late child must not recreate a new, permanently idle session
             // after its parent has abandoned the 5 s startup handshake. Keep
             // the original stop event open across the construction race.
@@ -451,14 +470,25 @@ namespace ThinkBookFanCurve {
             catch(WaitHandleCannotBeOpenedException){return 0;}
             using(ownerStop) {
                 if(ownerStop.WaitOne(0))return 0;
-                return WatchSession(parentId,eventBase,gateName);
+                return WatchSession(parentId,eventBase,gateName,policy);
             }
         }
-        static int WatchSession(int parentId,string eventBase,string gateName) {
+        static int WatchSession(int parentId,string eventBase,string gateName,bool policy) {
             using(var guard=new Guard(eventBase,gateName)) {
                 Process parent;
                 try {parent=Process.GetProcessById(parentId);} catch {return 1;}
                 var age=Stopwatch.StartNew();
+                bool paired=false;
+                if(policy)try {
+                    var owner=new FileInfo(parent.MainModule.FileName);
+                    using(var me=Process.GetCurrentProcess())
+                        paired=parent.Id!=me.Id && parent.SessionId==me.SessionId &&
+                            owner.Name.Equals("FanCurve.exe",StringComparison.OrdinalIgnoreCase) &&
+                            FileVersionInfo.GetVersionInfo(owner.FullName).FileVersion=="0.5.0.0" &&
+                            owner.Directory.Parent.FullName.Equals(new DirectoryInfo(
+                                AppDomain.CurrentDomain.BaseDirectory).Parent.FullName,StringComparison.OrdinalIgnoreCase);
+                } catch {}
+                using(var ac=paired?new PowerWatch(guard,parent):null)
                 using(var parentExited=new EventWaitHandle(false,EventResetMode.ManualReset)) {
                 parentExited.SafeWaitHandle=new Microsoft.Win32.SafeHandles.SafeWaitHandle(parent.Handle,false);
                 guard.Ready.Set();
@@ -487,7 +517,11 @@ namespace ThinkBookFanCurve {
             }
             return 0;
         }
-        public void Dispose() {if(Child!=null)Stop.Set();Pulse.Dispose();Armed.Dispose();Fault.Dispose();Ready.Dispose();Stop.Dispose();Gate.Dispose();if(Child!=null)Child.Dispose();}
+        public void Dispose() {
+            if(Child!=null)Stop.Set();
+            Pulse.Dispose();PolicyBeat.Dispose();Armed.Dispose();Fault.Dispose();Ready.Dispose();
+            Stop.Dispose();Gate.Dispose();if(Child!=null)Child.Dispose();
+        }
     }
     public sealed class RpmDeviationMonitor {
         // A mode change alone is not evidence that a manual target was lost.
@@ -510,7 +544,7 @@ namespace ThinkBookFanCurve {
                     lastRepair=now;repairs=Math.Min(4,repairs+1);
                 }
             }
-            public void Observe(double now,double age,int requested,int actual) {
+            public void Observe(double now,double age,int requested,int actual,bool tableHandoff=false) {
                 Due=false;
                 if(now<last)Reset();
                 if(now==last)return;
@@ -546,7 +580,7 @@ namespace ThinkBookFanCurve {
                 if(band>0 && weakCount++==0)weakSince=now;
                 // Allow spin-up and ignore near-duplicate zero readings.
                 // A full or interleaved sample can confirm a sustained stop.
-                bool stopped=band==2 && Count>=2 && Duration>=0.45 && age>=3;
+                bool stopped=band==2 && Count>=2 && Duration>=(tableHandoff?0.12:0.45) && age>=3;
                 // A rotor can coast below 1000 without reporting exactly zero
                 // on every poll. Require three samples for that mixed case.
                 bool slow=band>0 && weakCount>=3 && now-weakSince>=1.8 && age>=4;
@@ -555,11 +589,11 @@ namespace ThinkBookFanCurve {
                     Math.Min(60,12*(1<<Math.Max(0,repairs-1)));
                 Due=sustained && now-lastRepair>=retry;
             }
-            public void ObserveTach(double now,double age,int requested,int actual) {
+            public void ObserveTach(double now,double age,int requested,int actual,bool tableHandoff) {
                 Due=false;
                 // Extra samples can clear a false alarm. They only qualify a
                 // repair for a confirmed stop, never for ordinary underspeed.
-                if(actual==0 || requested-actual<300)Observe(now,age,requested,actual);
+                if(actual==0 || requested-actual<300)Observe(now,age,requested,actual,tableHandoff);
                 else if(band>0 && actual>0) {
                     if(actual<1000)Observe(now,age,requested,actual);
                     else ClearRun();
@@ -579,14 +613,17 @@ namespace ThinkBookFanCurve {
             return Observe(now,age,age,target1,target2,actual1,actual2);
         }
         public bool Observe(double now,double age1,double age2,int target1,int target2,int actual1,int actual2) {
-            first.Observe(now,age1,target1,actual1);
-            second.Observe(now,age2,target2,actual2);
+            return Observe(now,age1,age2,target1,target2,actual1,actual2,false);
+        }
+        internal bool Observe(double now,double age1,double age2,int target1,int target2,int actual1,int actual2,bool tableHandoff) {
+            first.Observe(now,age1,target1,actual1,tableHandoff);
+            second.Observe(now,age2,target2,actual2,tableHandoff);
             return Fan1Due || Fan2Due;
         }
         public void Wrote(bool fan1,bool fan2) {if(fan1)first.Reset();if(fan2)second.Reset();}
-        internal void ObserveTach(double now,double age1,double age2,int[] target,TachReading t) {
-            first.ObserveTach(now,age1,target[0],t.First);
-            second.ObserveTach(now,age2,target[1],t.Second);
+        internal void ObserveTach(double now,double age1,double age2,int[] target,TachReading t,bool tableHandoff=false) {
+            first.ObserveTach(now,age1,target[0],t.First,tableHandoff);
+            second.ObserveTach(now,age2,target[1],t.Second,tableHandoff);
         }
         internal void Wrote(double now,bool fan1,bool fan2,bool repair1,bool repair2) {
             if(fan1)first.Written(now,repair1);
@@ -812,6 +849,13 @@ namespace ThinkBookFanCurve {
                     }catch(InvalidOperationException){}
                 };
                 Microsoft.Win32.SystemEvents.PowerModeChanged+=powerHandler;
+                reviewTimer.Tick+=(s,e)=>ReviewStep();
+                tableWatch=new FanTableWatch(()=> {
+                    double at=sensorClock.Elapsed.TotalSeconds;
+                    dispatcher.BeginInvoke((Action)(()=> {
+                        if(sensorClock.Elapsed.TotalSeconds-at<=0.5)RequestReview(true);
+                    }));
+                });
                 timer.Interval=2000;timer.Tick+=(a,b)=>Poll();timer.Start();Poll();
                 if(Environment.GetCommandLineArgs().Contains("--startup-probe")) {
                     var probeTimer=new System.Windows.Forms.Timer {Interval=15000};
@@ -842,7 +886,14 @@ namespace ThinkBookFanCurve {
                     if(!shutdown) {e.Cancel=true;closing=false;exitRequested=false;OpenWindow();status.Text="自动恢复失败，窗口保持打开："+ex.Message;timer.Start();}
                 }
             };
-            FormClosed+=(s,e)=> {StopBoard(true);if(powerHandler!=null) Microsoft.Win32.SystemEvents.PowerModeChanged-=powerHandler;timer.Dispose();tray.Dispose();trayMenu.Dispose();dispatcher.Dispose();if(guard!=null)guard.Dispose();if(controller!=null && !busy)controller.Hardware.Dispose();};
+            FormClosed+=(s,e)=> {
+                if(tableWatch!=null)tableWatch.Dispose();
+                reviewTimer.Stop();reviewTimer.Dispose();StopBoard(true);
+                if(powerHandler!=null)Microsoft.Win32.SystemEvents.PowerModeChanged-=powerHandler;
+                timer.Dispose();tray.Dispose();trayMenu.Dispose();dispatcher.Dispose();
+                if(guard!=null)guard.Dispose();
+                if(controller!=null && !busy)controller.Hardware.Dispose();
+            };
             AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
         }
         static void CollectControls(Control parent,List<Control> result) {foreach(Control child in parent.Controls) {result.Add(child);CollectControls(child,result);}}
@@ -865,7 +916,7 @@ namespace ThinkBookFanCurve {
             try {
                 Backend.CheckMachine();
                 backend=new Backend();
-                newGuard=new Guard(@"Local\FanCurve21LE."+Guid.NewGuid().ToString("N"));newGuard.Start();
+                newGuard=new Guard(@"Local\FanCurve21LE."+Guid.NewGuid().ToString("N"));
                 controller=new Controller(backend,newGuard);guard=newGuard;
                 lastInitError=null;
                 status.Text=pendingAuto?"登录启动：等待有效温度后接管。":
@@ -896,7 +947,7 @@ namespace ThinkBookFanCurve {
             if(closing || exitRequested)return;
             if(mode==Microsoft.Win32.PowerModes.Suspend) {
                 if(suspended)return;
-                suspended=true;powerGeneration++;timer.Stop();actualState.Clear();StopBoard(false);
+                suspended=true;powerGeneration++;timer.Stop();reviewTimer.Stop();cadence.CancelReview();actualState.Clear();StopBoard(false);
                 resumeAfterSleep=pendingAuto || gpuRecovery.ResumeRequested || battery.ResumeRequested || (controller!=null && controller.Active);
                 pendingAuto=false;gpuRecovery.Cancel();
                 RunAction(()=> {
@@ -940,7 +991,7 @@ namespace ThinkBookFanCurve {
                 });
                 success=true;
             });
-            if(wasPaused!=battery.Paused) {powerGeneration++;actualState.Clear();}
+            if(wasPaused!=battery.Paused) {powerGeneration++;reviewTimer.Stop();cadence.CancelReview();actualState.Clear();}
             if(battery.Paused) {
                 readings.Text="电池供电／外接电源未确认：已停止温度与转速采样";
                 targetText.Text=battery.Released?"目标：系统自动控制":"目标：等待确认恢复系统控制";
@@ -949,7 +1000,27 @@ namespace ThinkBookFanCurve {
             UpdateControls();return allowed;
         }
         readonly PollCadence cadence=new PollCadence();
-        void Poll() {
+        readonly StartupReadiness startupReadiness=new StartupReadiness();
+        readonly System.Windows.Forms.Timer reviewTimer=new System.Windows.Forms.Timer {Interval=160};
+        FanTableWatch tableWatch;
+        void RequestReview(bool tableChanged) {
+            if(closing || suspended || exitRequested || battery.Paused || pendingAuto ||
+               gpuRecovery.Waiting || controller==null || !controller.Active ||
+               !(controller.Hardware is Backend) || controller.FirmwareCooling || controller.IsTransition)return;
+            if(!cadence.RequestReview(sensorClock.Elapsed.TotalSeconds))return;
+            Files.Log("TACH_REVIEW reason="+(tableChanged?"table":"zero"));
+            reviewTimer.Start();
+            if(tableChanged)ReviewStep();
+        }
+        void ReviewStep() {
+            if(closing || suspended || exitRequested || battery.Paused || pendingAuto || gpuRecovery.Waiting ||
+               controller==null || !controller.Active || !cadence.Reviewing(sensorClock.Elapsed.TotalSeconds)) {
+                reviewTimer.Stop();cadence.CancelReview();return;
+            }
+            if(!busy)PollCore(true);
+        }
+        void Poll() {PollCore(false);}
+        void PollCore(bool review) {
             if(closing || suspended)return;
             if(exitRequested) {if(!busy)Close();return;}
             if(!CheckPower())return;
@@ -962,9 +1033,10 @@ namespace ThinkBookFanCurve {
             int sampleGeneration=powerGeneration;
             double requestedAt=sensorClock.Elapsed.TotalSeconds;
             var backend=controller.Hardware as Backend;
-            var job=cadence.Select(requestedAt,sampleGeneration,
-                controller.Active && !pendingAuto && !gpuRecovery.Waiting,
-                backend!=null && controller.CanSampleTach);
+            bool active=controller.Active && !pendingAuto && !gpuRecovery.Waiting;
+            bool eligible=backend!=null && controller.CanSampleTach;
+            var job=review?cadence.Review(requestedAt,sampleGeneration,active,eligible):
+                cadence.Select(requestedAt,sampleGeneration,active,eligible);
             if(job==PollJob.Skip)return;
             busy=true;
             // Hardware work stays off the UI thread. Only one poll exists at a time.
@@ -988,6 +1060,7 @@ namespace ThinkBookFanCurve {
                                 Files.Log("TACH_SKIP slow or unavailable optional reading");
                             } else if(!pendingAuto && !gpuRecovery.Waiting) {
                                 RunAction(()=>controller.InspectTach(tach));
+                                if(!review && (tach.First==0 || tach.Second==0))RequestReview(false);
                             }
                             return;
                         }
@@ -1012,16 +1085,24 @@ namespace ThinkBookFanCurve {
                         if(pendingAuto) {
                             if(DateTime.UtcNow>startupDeadline) {
                                 pendingAuto=false;status.Text="登录自动接管超时，保持固件自动控制。";
+                            } else if(backend!=null && !File.Exists(Files.Marker) &&
+                                startupReadiness.Wait(sensorClock.Elapsed.TotalSeconds,sampleGeneration,snapshot)) {
+                                status.Text="风扇正在运转，等待首组板温后接管。";
+                                timer.Interval=500;
                             } else {
                                 pendingAuto=false;
                                 RunAction(()=> {
                                     if(File.Exists(Files.Marker))controller.Restore();
                                     var c=savedPlan.Copy();c.Validate();
-                                    controller.Enable(c);controller.Tick(snapshot);ShowSnapshot(snapshot);
+                                    controller.Enable(c,explicitStart);explicitStart=false;
+                                    controller.Tick(snapshot);ShowSnapshot(snapshot);
                                     Files.Log("CURVE_ENABLED mode="+controller.Mode+" day="+c.Day);
                                 });
                             }
-                        } else RunAction(()=>{controller.Tick(snapshot);ShowSnapshot(snapshot);});
+                        } else {
+                            RunAction(()=>{controller.Tick(snapshot);ShowSnapshot(snapshot);});
+                            if(snapshot.Fan1==0 || snapshot.Fan2==0)RequestReview(false);
+                        }
                         UpdateControls();
                     }));
                 } catch {busy=false;}
@@ -1093,7 +1174,10 @@ namespace ThinkBookFanCurve {
                     if(!args.Contains("--autostart") && !args.Contains("--tray"))MessageBox.Show("FanCurve 正在运行，请从托盘打开。");
                     return args.Contains("--autostart") || args.Contains("--tray")?0:2;
                 }
-                try {return Run(args);}finally{exclusive.ReleaseMutex();}
+                try {
+                    if(!offline)PowerWatch.Recover();
+                    return Run(args);
+                }finally{exclusive.ReleaseMutex();}
             }
         }
         static int Run(string[] args) {

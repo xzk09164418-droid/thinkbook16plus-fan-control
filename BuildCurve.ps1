@@ -10,9 +10,24 @@ $parameters+=('/resource:'+(Join-Path $PSScriptRoot 'assets\fan.ico')+',FanCurve
 foreach($reference in $references){$parameters+=('/r:'+$reference)}
 $parameters+=(Join-Path $PSScriptRoot 'FanCurve.cs')
 $parameters+=('/resource:'+(Join-Path $PSScriptRoot 'profiles\quiet-2200.json')+',FanCurve.Preset')
-foreach($part in 'OemSensors.cs','OemTrace.cs','IpfReader.cs','BoardPolicy.cs','FanPlan.cs','ControlTables.cs','CurveEditor.cs','ForceEditor.cs','TemperatureWindow.cs','SensorView.cs'){
+foreach($part in 'StockProfiles.cs','ModeLink.cs','AcPolicy.cs','PowerWatch.cs','OemSensors.cs','OemTrace.cs','IpfReader.cs','BoardPolicy.cs','FanPlan.cs','ControlTables.cs','CurveEditor.cs','ForceEditor.cs','TemperatureWindow.cs','SensorView.cs'){
     $parameters+=(Join-Path $PSScriptRoot $part)
 }
+# Build a separate watchdog using the same hardware safety implementation.
+# Its startup entry point only accepts policy management and watchdog commands.
+$bin=Join-Path $PSScriptRoot 'build'
+New-Item -ItemType Directory -Force -Path $bin | Out-Null
+$policy=Join-Path $bin 'FanACPolicy.exe'
+$guardArgs=@('/nologo','/target:exe','/platform:x64','/main:FanACPolicy.Program','/define:POLICY_PACKAGE',('/out:'+$policy))
+$guardArgs+=$parameters[5..($parameters.Length-1)]
+$guardArgs+=Join-Path $PSScriptRoot 'packaging\FanACPolicy.cs'
+& $compiler @guardArgs
+if($LASTEXITCODE -ne 0){throw 'Policy build failed'}
+& $policy --self-test
+if($LASTEXITCODE -ne 0){throw 'Policy self-test failed'}
+$fingerprint=Join-Path $bin 'policy.sha256'
+(Get-FileHash -LiteralPath $policy -Algorithm SHA256).Hash | Set-Content -LiteralPath $fingerprint -Encoding ASCII
+$parameters+=('/resource:'+$fingerprint+',FanCurve.PolicyDigest')
 & $compiler @parameters
 if($LASTEXITCODE -ne 0){throw 'Build failed'}
 Write-Output "Built $outputPath"

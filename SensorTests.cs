@@ -131,7 +131,7 @@ internal static class SensorTests {
             Check(Schedule.Pick(local.ToUniversalTime(),p)==(local.Hour<10?FanMode.Balance:FanMode.Custom),"time conversion");
         }
         var name=@"Local\FanCurveTest."+Guid.NewGuid().ToString("N");
-        var device=new Fake();
+        var device=new Fake {First=2700,Second=2900};
         using(var guard=new Guard(name,name+".gate")) {
             guard.Child=Process.GetCurrentProcess();
             var clock=mid.AddMinutes(-5);double monotonic=0;
@@ -188,7 +188,10 @@ internal static class SensorTests {
                 c.Restore();count=device.Writes;
                 clock=mid;tick();clock=mid.AddHours(10);tick();
                 Check(!c.Active && device.Writes==count && device.Releases==2 && !File.Exists(Files.Marker),"manual stop persists across schedule");
-                clock=mid;c.Enable(p);tick();Check(c.Mode==FanMode.Balance && device.First==2200 && device.Second==2200,"night launch must control");
+                clock=mid;c.Enable(p);tick();
+                Check(c.Mode==FanMode.Balance && c.Goal.SequenceEqual(new[]{2200,2200}) && c.Active,"night launch must control");
+                for(int i=0;i<16;i++)tick();
+                Check(device.First==2200 && device.Second==2200,"night ramp did not settle");
                 c.Restore();
                 clock=mid.AddHours(12);c.Enable(p);device.FailNext=true;
                 try {tick();throw new Exception("missing write failure");}catch(IOException){}
@@ -196,6 +199,232 @@ internal static class SensorTests {
                 c.Restore();
             } finally {c.Dispose();}
         }
+    }
+    static void CheckLinkedModes() {
+        var plan=FanPlan.New();plan.Version=2;plan.Day="linked";plan.Validate();
+        var test=new FanACPolicy.HealthyOwner();
+        Check(PowerWatch.AwaitBoard("0/2/5/2/0") && !PowerWatch.AwaitBoard("0/4/5/2/0") &&
+            !PowerWatch.AwaitBoard("1/2/1/1/0") && !PowerWatch.AwaitBoard(null),"CPU VR availability on AC");
+        Check(!test.Update(0,false,true,true,true) && test.Update(1,true,true,true,true) &&
+            test.Update(5.99,false,true,true,true) && !test.Update(6,false,true,true,true),"policy heartbeat expiry");
+        Check(!test.Update(7,true,false,true,true) && !test.Update(8,false,true,true,true),"policy needs an armed tick");
+        Check(test.Update(9,true,true,true,true) && !test.Update(9.2,false,true,false,true),"owner exited");
+        Check(!test.Update(10,true,true,true,false) && !test.Update(11,false,true,true,true),"AC return needs fresh tick");
+        var midnight=new DateTimeOffset(2000,2,2,0,0,0,TimeSpan.FromHours(8));
+        var file=Path.Combine(Files.Dir,"test-link-"+Guid.NewGuid().ToString("N"));
+        try {
+            var state=new ModeLink(file);
+            Func<int,string,int,FanMode> tick=(s,o,w)=>state.Choose(midnight.AddSeconds(s).ToUniversalTime(),
+                plan,new Snapshot{PlatformMode=o,WindowsChoice=w},false);
+            Check(tick(-5,"3/4/5/2/0",3)==FanMode.Performance,"performance boot");
+            Check(tick(-2,"3/2/5/5/1",3)==FanMode.Performance,"automatic table change selected a profile");
+            Check(tick(0,"3/2/5/5/1",3)==FanMode.Balance && tick(1,"3/4/5/2/0",3)==FanMode.Balance,
+                "midnight not applied exactly once");
+            Check(tick(2,"4/4",3)==FanMode.Geek && tick(3,"4/2",3)==FanMode.Geek,"manual geek after midnight");
+            state=new ModeLink(file);
+            Check(tick(4,"4/4",3)==FanMode.Geek && tick(5,null,-1)==FanMode.Geek,"restart or missing input reset selection");
+            Check(tick(6,"4/4",1)==FanMode.Quiet && tick(7,"1/4",1)==FanMode.Quiet,"Windows efficiency");
+            Check(tick(8,"1/4",0)==FanMode.Balance && tick(9,"0/4",0)==FanMode.Balance,"Windows balance");
+            Check(tick(10,"3/4",0)==FanMode.Performance && tick(11,"3/4",3)==FanMode.Performance,"Fn+Q then Windows");
+            Check(tick(36001,"3/2/5/5/0",3)==FanMode.Performance,"ten o'clock overwrote the user");
+            Check(tick(86400,"3/4",3)==FanMode.Balance,"next midnight missing");
+            plan.Day="custom";Check(state.Choose(midnight.AddDays(1),plan,null,true)==FanMode.Custom,"custom after midnight");
+            Check(tick(86405,"1/4",1)==FanMode.Custom,"pinned custom overridden");
+            plan.Day="linked";Check(state.Choose(midnight.AddDays(1).AddSeconds(6),plan,null,true)==FanMode.Quiet,"return to linked");
+        } finally {if(File.Exists(file))File.Delete(file);}
+        Check(ModeLink.FromWindows(Guid.Empty)==0 &&
+            ModeLink.FromWindows(new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a"))==1 &&
+            ModeLink.FromWindows(new Guid("ded574b5-45a0-4f42-8737-46345c09c238"))==3 &&
+            ModeLink.FromWindows(Guid.NewGuid())==-1 && ModeLink.FromIts("2/4")==-1,"power preference IDs");
+        var modes=new[]{FanMode.Quiet,FanMode.Balance,FanMode.Performance,FanMode.Geek};
+        int[,] high={{2200,2500},{3400,3700},{4100,4300},{4500,4800}};
+        for(int j=0;j<modes.Length;j++){
+            var validation=plan.Copy();validation.Groups=StockProfiles.For(modes[j]);validation.Validate();
+            for(int ch=0;ch<5;ch++){
+                var dispatch=new Dispatch(plan);
+                var board=Frame(30,30,30,30);
+                var shot=new Snapshot{Cpu=39,Gpu=30,Fan1=2200,Fan2=2200,Board=board};
+                for(int frame=0;frame<80;frame++) {
+                    shot.At=midnight.DateTime.AddSeconds(frame);board.SampleTime[0]=frame;
+                    if(frame>=10) {
+                        if(ch==0)shot.Cpu=93;
+                        else board.Values[ch-1]=94;
+                    }
+                    var decision=dispatch.Visit(shot,modes[j],frame);
+                    if(frame<10)Check(decision.Target.SequenceEqual(new[]{2200,2200}),"wrong low floor");
+                    if(frame==79) {
+                        Check(decision.Target[0]==high[j,0] && decision.Target[1]==high[j,1],"wrong factory maximum "+modes[j]+"/"+ch);
+                        Check(decision.Bank.Fans[1].Winner==ch,"wrong controlling channel");
+                    }
+                }
+            }
+        }
+        Console.WriteLine("PASS: four OEM modes, five lanes per mode, low floors, user inputs, one midnight edge, persistence and lease expiry.");
+    }
+    static void CheckRestart() {
+        var warm=new StartupReadiness();
+        var s=new Snapshot{Fan1=2200,Fan2=2500,Cpu=55,Gpu=45};
+        Check(warm.Wait(1,2,s) && warm.Wait(1.5,2,s) && !warm.Wait(2,2,s),"unbounded board wait");
+        Check(warm.Wait(2.25,3,s),"new session blocked");
+        s.Board=Frame(49,50,45,52);Check(!warm.Wait(2.35,3,s),"valid board delayed");
+        s.Board=null;s.Fan1=0;Check(!warm.Wait(3,4,s),"cold fan delayed for board");
+        s.Fan1=2200;s.Cpu=80;Check(!warm.Wait(4,5,s),"hot fan delayed for board");
+        var second=new RestartRamp(1900);
+        Check(second.Begin(0,2200,0)==1900 &&
+            second.Step(1.32,2500,2200,true)==1900 &&
+            second.Step(2.31,2500,2200,true)==2000 &&
+            second.Step(4.31,2500,2300,true)==2100 &&
+            second.Step(6.31,2200,2500,true)==2200 && !second.Active,"late board retarget jumped");
+        Check(second.Begin(7,2200,0)==1900 &&
+            second.Step(8,3700,2300,false)==3700 && !second.Active,"high request was held");
+        var cfg=Example();
+        foreach(var step in cfg.Groups[0])step.First=step.Second=3200;
+        var hw=new Fake();
+        var zero=new DateTimeOffset(2000,1,1,12,0,0,TimeSpan.FromHours(8));
+        double now=0;
+        string mode="0/4/5/2/0";
+        var name=@"Local\Restart."+Guid.NewGuid().ToString("N");
+        using(var g=new Guard(name,name+".gate")){
+            g.Child=Process.GetCurrentProcess();
+            using(var c=new Controller(hw,g,()=>now,()=>zero.AddSeconds(now))) {
+                Action<double,int,int,int> read=(at,a,b,cpu)=>{
+                    now=at;
+                    c.Tick(new Snapshot {At=zero.AddSeconds(now).DateTime,PlatformMode=mode,Cpu=cpu,Gpu=43,
+                        Fan1=a,Fan2=b,Board=Frame(43,41,33,42)});
+                };
+                Action<double,int,int> probe=(at,a,b)=>{
+                    now=at;c.InspectTach(new TachReading(a,b,mode));
+                };
+                c.Enable(cfg);
+                read(0,0,0,52);
+                Check(c.Restarting && hw.First==1500 && hw.Second==1900 && c.Goal.SequenceEqual(new[]{3200,3200}),
+                    "restart must use the two minimum manual targets");
+                for(int i=1;i<=40;i++) {
+                    int last=hw.Writes;
+                    probe(i-.5,hw.First,hw.Second);
+                    Check(hw.Writes==last,"review advanced the ramp");
+                    read(i,hw.First,hw.Second,52);
+                    Check(hw.First==Math.Min(3200,1500+100*(i/2)) && hw.Second==Math.Min(3200,1900+100*(i/2)),
+                        "100 RPM step or deadline");
+                }
+                Check(!c.Restarting && !c.IsTransition && hw.Writes==32,"redundant ramp writes");
+                mode="0/3/5/2/0";
+                probe(40.18,0,0);probe(40.34,0,0);
+                Check(hw.First==1500 && hw.Second==1900 && c.Restarting,"paired table restart");
+                read(41,1800,2300,55);read(42,1800,2300,77);
+                Check(hw.First==3200 && hw.Second==3200 && !c.Restarting,"ramp held back cooling");
+                for(int i=43;i<=51;i++)read(i,3200,3200,55);
+                int before=hw.Writes;
+                read(52,3200,0,55);read(53,3200,0,55);
+                Check(hw.First==3200 && hw.Second==1900 && hw.Writes==before+1,"healthy peer was restarted");
+                read(54,3200,0,55);read(55,3200,0,55);read(56,3200,0,55);
+                Check(!c.Restarting && hw.Second==3200,"failed spinup never left restart mode");
+                c.Restore();
+                c.Enable(cfg);read(60,2500,2600,53);
+                Check(hw.First==2500 && hw.Second==2600,"moving fans were lowered to the start floor");
+                c.Restore();c.Enable(cfg);read(61,0,0,82);
+                Check(!c.Restarting && hw.First==3200 && hw.Second==3200,"high temperature cold start delayed");
+                c.Restore();c.Enable(cfg);read(62,0,0,54);
+                c.Restore();probe(62.5,0,0);
+                Check(!c.Restarting && !g.Armed.WaitOne(0),"restart survived release");
+            }
+        }
+        Console.WriteLine("PASS: soft restart from minimum, warm handoff, per-rotor ramp, failed spinup, temperature and stop.");
+    }
+    static FanPlan DirectExample() {
+        // Isolate ownership tests from the optional low-load restart ramp.
+        var plan=Example();plan.Override=new CustomOptions{Seconds=0};return plan;
+    }
+    static void CheckTableReview() {
+        var c=new PollCadence();
+        Check(c.Select(0,0,true,true)==PollJob.Full,"first full sample");
+        Check(c.RequestReview(0.10) && !c.RequestReview(0.15),"notification storm bypassed throttle");
+        Check(c.Review(0.11,0,true,true)==PollJob.Tach,"no prompt table review");
+        Check(c.Review(0.13,0,true,true)==PollJob.Skip,"duplicate review");
+        Check(c.Review(0.28,0,true,false)==PollJob.Skip && c.Review(0.30,0,false,true)==PollJob.Skip &&
+            c.Review(0.34,1,true,true)==PollJob.Skip,"review bypassed controller or lifecycle");
+        Check(c.Review(0.86,0,true,true)==PollJob.Skip && c.Select(1,0,true,true)==PollJob.Full,
+            "review displaced a primary sample");
+        Check(c.Review(1.23,0,true,true)==PollJob.Skip && !c.RequestReview(1.25),"unbounded review");
+        Check(c.RequestReview(4),"review did not re-arm");
+        c.Select(4,0,true,true);
+        c.SkipTachFor(4,30);
+        Check(c.Review(4.2,0,true,true)==PollJob.Skip && !c.RequestReview(8),"slow-read backoff");
+        Check(c.Select(40,0,true,true)==PollJob.Full && c.RequestReview(40.1),"review retry");
+        c.Select(40.2,1,true,true);
+        Check(c.Review(40.4,1,true,true)==PollJob.Skip,"review survived power change");
+        int jobs=0;
+        c.Select(45,1,true,true);c.RequestReview(45);
+        for(int i=0;i<100;i++)if(c.Review(45+i*0.01,1,true,true)==PollJob.Tach)jobs++;
+        Check(jobs>0 && jobs<=7,"review budget");
+
+        const string high="0/4/5/2/0",low="0/2/5/2/0";
+        foreach(string bad in new string[]{null,"","/2","0","0/-","0/0","0/20","0//5"})
+            Check(PlatformState.FanTable(bad)==0,"bad table accepted");
+        foreach(string profile in new[]{high,"3/4/5/2/0","0/4/5/5/0","0/4/5/2/6","0/6/5/2/0",null}) {
+            var e=new FanTableEvidence();
+            e.Observe(0,high,3200,3200);
+            Check(!e.Observe(0.5,profile,0,0) && !e.Observe(0.70,profile,0,0),
+                "unrelated platform hint accepted");
+        }
+        foreach(bool reverse in new[]{false,true}){
+            var e=new FanTableEvidence();
+            string a=reverse?low:high,b=reverse?high:low;
+            e.Observe(0,a,3200,3200);
+            Check(!e.Observe(0.5,b,0,0) && !e.Observe(0.58,b,0,0) && e.Observe(0.66,b,0,0),
+                "table evidence timing");
+            Check(!e.Observe(0.7,b,3200,3200) && !e.Observe(0.9,b,0,0) && !e.Observe(1,b,0,3200),
+                "interrupted stop");
+            Check(!e.Observe(2,b,0,0) && !e.Observe(2.16,b,0,0),"expired hint");
+            e.Observe(3,a,3200,3200);
+            Check(!e.Observe(6,b,0,0) && !e.Observe(6.16,b,0,0),"stale mode history");
+        }
+        var hw=new Fake();double now=0;
+        var epoch=new DateTimeOffset(2000,1,2,12,0,0,TimeSpan.FromHours(8));
+        var name=@"Local\TableReview."+Guid.NewGuid().ToString("N");
+        using(var g=new Guard(name,name+".gate")) {
+            g.Child=Process.GetCurrentProcess();
+            using(var ctrl=new Controller(hw,g,()=>now,()=>epoch.AddSeconds(now))){
+                Action<double,int,int,string> full=(t,a,b,m)=>{
+                    now=t;
+                    ctrl.Tick(new Snapshot{At=epoch.AddSeconds(t).DateTime,Cpu=50,Gpu=41,Fan1=a,Fan2=b,
+                        Board=Frame(41,42,35,41),PlatformMode=m});
+                };
+                Action<double,int,int,string> probe=(t,a,b,m)=>{
+                    now=t;ctrl.InspectTach(new TachReading(a,b,m));
+                };
+                ctrl.Enable(DirectExample());
+                for(int i=0;i<10;i++)full(i,2700,2900,high);
+                probe(9.21,2700,2900,low);probe(9.40,2700,2900,low);
+                probe(9.60,0,0,low);probe(9.77,2700,2900,low);
+                Check(hw.Writes==2,"healthy table change or isolated zero rewrote command");
+                for(int i=10;i<=15;i++)full(i,2700,2900,low);
+                probe(15.5,2700,2900,low);
+                full(16,0,0,high);probe(16.05,0,0,high);
+                Check(hw.Writes==2,"early paired repair");
+                g.Pulse.Reset();
+                probe(16.32,0,0,high);
+                Check(hw.Writes==4 && hw.Calls[2]=="1:2700" && hw.Calls[3]=="2:2900" &&
+                    !g.Pulse.WaitOne(0),"asymmetric callback spacing or watchdog bypass");
+                probe(16.48,0,0,high);probe(16.67,0,0,high);full(17,0,0,high);
+                Check(hw.Writes==4,"repeated paired repair during spin-up");
+                for(int i=18;i<=28;i++)full(i,2700,2900,high);
+                probe(28.32,0,2900,low);probe(28.52,0,2900,low);
+                Check(hw.Writes==4,"single fan used paired threshold");
+                probe(28.81,0,2900,low);
+                Check(hw.Writes==5 && hw.Calls[4]=="1:2700","ordinary single-fan repair");
+                for(int i=29;i<=38;i++)full(i,2700,2900,low);
+                probe(38.80,0,0,high);full(39,0,0,high);
+                Check(hw.Writes==7,"paired stop through regular tick");
+                for(int i=40;i<=50;i++)full(i,2700,2900,high);
+                full(51,0,0,high);probe(51.32,0,0,high);
+                Check(hw.Writes==7,"unchanged table bypassed confirmation time");
+                probe(51.49,0,0,high);
+                Check(hw.Writes==9 && hw.Releases==0,"ordinary review missed persistent stop");
+                ctrl.Restore();
+            }
+        }
+        Console.WriteLine("PASS: bounded table reviews, paired confirmation, delayed callbacks and unchanged single-fan safety.");
     }
     static void CheckTachCadence() {
         var pace=new PollCadence();
@@ -237,7 +466,7 @@ internal static class SensorTests {
         foreach(int invalid in new[]{-1,6501,Int32.MaxValue}) {
             try{new TachReading(invalid,3300,"0/4");throw new Exception("invalid tach accepted");}catch(InvalidDataException){}
         }
-        var plan=Example();
+        var plan=DirectExample();
         var hw=new Fake();
         var start=new DateTimeOffset(2000,1,2,13,0,0,TimeSpan.FromHours(8));
         double now=0;int temp=55;
@@ -292,7 +521,7 @@ internal static class SensorTests {
         Console.WriteLine("PASS: interleaved tach checks, unchanged thermal cadence, single/dual recovery and stale-sample rejection.");
     }
     static void CheckFeedbackOwnership() {
-        var cfg=Example();var hw=new Fake();
+        var cfg=DirectExample();var hw=new Fake();
         var start=new DateTimeOffset(2000,1,1,13,0,0,TimeSpan.FromHours(8));
         double now=0;
         string platform="0/4";
@@ -496,7 +725,8 @@ internal static class SensorTests {
         try{f.Validate();throw new Exception("unquantized input accepted");}catch(InvalidDataException){}
     }
     public static void Run() {
-        Parse();CheckPublicCache();CheckProfiles();CheckChannels();CheckModes();CheckOverrides();CheckPowerTables();CheckFeedbackOwnership();CheckTachCadence();
+        Parse();CheckPublicCache();CheckProfiles();CheckChannels();CheckModes();CheckOverrides();CheckPowerTables();
+        CheckFeedbackOwnership();CheckTachCadence();CheckTableReview();CheckRestart();CheckLinkedModes();
         Console.WriteLine("PASS: IPF/ETW fallback, 14 sensors, 4 groups, 5 inputs, power tables, clock switching, guards and optional transitions.");
     }
 }

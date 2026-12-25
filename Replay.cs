@@ -31,7 +31,7 @@ static class Replay {
     }
     static int Source(Decision v,int i) {
         if(v==null || v.Trigger!=null)return -1;
-        int floor=v.Mode==FanMode.Balance?2200:i==0?1500:1900;
+        int floor=Schedule.Padded(v.Mode)?2200:i==0?1500:1900;
         return v.Bank.Fans[i].Target<floor?-1:v.Bank.Fans[i].Winner;
     }
     static string Slots(Decision v,int i) {
@@ -42,7 +42,10 @@ static class Replay {
         if(args.Length!=5 || File.Exists(Files.Marker) || File.Exists(Files.Config))return 2;
         var cfg=FanPlan.Parse(File.ReadAllText(args[1]));
         string mode=args[4].ToLowerInvariant();
-        if(mode=="custom" || mode=="factory")cfg.Day=mode;
+        if(mode!="auto") {
+            if(Array.IndexOf(Schedule.Keys,mode)<0)throw new InvalidDataException("Unknown replay mode");
+            cfg.Version=2;cfg.Day=mode;
+        }
         cfg.Validate();
         var lines=File.ReadAllLines(args[0]);
         if(lines.Length<3)return 3;
@@ -50,11 +53,12 @@ static class Replay {
         int cpuCol=Find(names,"cpu",Find(names,"cpuC",4)),gpuCol=Find(names,"gpu",Find(names,"gpuC",5));
         int firstCol=Find(names,"fan1",Find(names,"actual1",6)),secondCol=Find(names,"fan2",Find(names,"actual2",7));
         int timeCol=Find(names,"time",-1);
+        int lenovo=Find(names,"ITS_CurrentSettingV",-1),win=Find(names,"WindowsAC",-1),table=Find(names,"ITS_FanMode",-1);
         int[] channels={Find(names,"SKTC",-1),Find(names,"SEN2",-1),Find(names,"SEN3",-1),Find(names,"SEN4",-1)};
         int parity=int.Parse(args[3]);
         var hardware=new ReplayFans();
         double now=0;
-        var begin=new DateTimeOffset(2000,1,10,mode=="balance"?1:12,0,0,TimeSpan.FromHours(8));
+            var begin=new DateTimeOffset(2000,1,10,12,0,0,TimeSpan.FromHours(8));
         DateTimeOffset wall=begin;
         var cache=new BoardCache();
         string name=@"Local\FanCurveReplay."+Guid.NewGuid().ToString("N");
@@ -69,7 +73,7 @@ static class Replay {
                     now=i-1-parity;
                     if(fields.Length!=names.Length)throw new InvalidDataException("Column count at row "+(i+1));
                     wall=begin;
-                    if(mode=="auto" && timeCol>=0 && fields[timeCol].Contains("T")) {
+                    if((mode=="auto" || mode=="linked") && timeCol>=0 && fields[timeCol].Contains("T")) {
                         string stamp=fields[timeCol].Trim();
                         DateTimeOffset parsed;
                         bool zone=stamp.EndsWith("Z",StringComparison.OrdinalIgnoreCase) ||
@@ -91,6 +95,8 @@ static class Replay {
                         }
                     }
                     var sample=new Snapshot {Cpu=cpu,Gpu=gpu,At=begin.AddSeconds(now).DateTime,Board=cache.Capture(now),
+                        PlatformMode=lenovo<0?null:fields[lenovo]+"/"+(table<0?"0":fields[table]),
+                        WindowsChoice=win<0 || fields[win].Length==0?-1:int.Parse(fields[win]),
                         Fan1=hardware.First>0?hardware.First:int.Parse(fields[firstCol]),
                         Fan2=hardware.Second>0?hardware.Second:int.Parse(fields[secondCol])};
                     hardware.One=hardware.Two=false;

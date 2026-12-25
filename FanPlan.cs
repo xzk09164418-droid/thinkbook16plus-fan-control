@@ -5,17 +5,25 @@ using System.Linq;
 using System.Web.Script.Serialization;
 
 namespace ThinkBookFanCurve {
-    public enum FanMode {Factory,Custom,Balance}
+    public enum FanMode {Factory,Custom,Balance,Quiet,Performance,Geek,Linked}
 
     public static class Schedule {
+        internal static readonly string[] Keys={"factory","custom","balance","quiet","performance","geek","linked"};
+        internal static readonly string[] Labels={"原厂平衡原表","自定义","智能平衡","静音节能","高性能","极客","自动联动"};
+        internal static bool Padded(FanMode mode) {
+            return mode==FanMode.Quiet || mode==FanMode.Balance || mode==FanMode.Performance || mode==FanMode.Geek;
+        }
         public static bool AtNight(DateTimeOffset time) {
             return time.ToOffset(TimeSpan.FromHours(8)).Hour<10;
         }
         public static FanMode Pick(DateTimeOffset time,FanPlan plan) {
-            return AtNight(time)?FanMode.Balance:plan.DayMode;
+            // Format 1 is retained for legacy replay. New sessions use a
+            // persisted midnight edge in ModeLink rather than a time lock.
+            if(plan.Version==1 && AtNight(time))return FanMode.Balance;
+            return plan.DayMode==FanMode.Linked?FanMode.Balance:plan.DayMode;
         }
         public static string Label(FanMode mode) {
-            return mode==FanMode.Factory?"原厂档位":mode==FanMode.Custom?"自定义":"实测平衡";
+            return Labels[(int)mode];
         }
     }
 
@@ -40,7 +48,7 @@ namespace ThinkBookFanCurve {
         public int Offset {get;set;}
         public FanStep[][] Groups {get;set;}
         public CustomOptions Override {get;set;}
-        internal FanMode DayMode {get{return Day=="factory"?FanMode.Factory:FanMode.Custom;}}
+        internal FanMode DayMode {get{return (FanMode)Array.IndexOf(Schedule.Keys,Day);}}
         internal static readonly string[] Labels={"CPU","独显与显卡供电","5V 区","CPU 供电"};
         internal static readonly string[] Inputs={"CPU","EC 独显","GPU 供电","5V 区","CPU 供电"};
         internal static int Group(int input){return input<2?input:input-1;}
@@ -81,7 +89,8 @@ namespace ThinkBookFanCurve {
                 Groups=Groups.Select(rows=>rows.Select(row=>row.Copy()).ToArray()).ToArray()};
         }
         internal void Validate() {
-            if(Version!=1 || (Day!="custom" && Day!="factory") || Offset<0 || Offset>15 || Groups==null || Groups.Length!=4)
+            if((Version!=1 && Version!=2) || (Version==1 && Day!="custom" && Day!="factory") ||
+                !Schedule.Keys.Contains(Day) || Offset<0 || Offset>15 || Groups==null || Groups.Length!=4)
                 throw new InvalidDataException("需要四组曲线、有效的白天模式和 0–15°C 偏移。");
             if(Override!=null)Override.Validate();
             for(int g=0;g<4;g++) {
@@ -147,7 +156,9 @@ namespace ThinkBookFanCurve {
         }
         internal static FanPlan Load(string file,string legacy) {
             if(File.Exists(file))return Parse(File.ReadAllText(file));
-            if(!File.Exists(legacy))return New();
+            if(!File.Exists(legacy)){
+                var fresh=New();fresh.Version=2;fresh.Day="linked";return fresh;
+            }
             var migrated=FromLegacy(File.ReadAllText(legacy));
             migrated.Save(file);
             return migrated;

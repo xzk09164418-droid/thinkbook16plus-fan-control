@@ -22,7 +22,7 @@ try {
         if ($embedded -ne (Get-FileHash -LiteralPath 'profiles\quiet-2200.json').Hash) { throw 'Wrong embedded profile' }
     } finally { $sha.Dispose() }
 } finally { $preset.Dispose() }
-foreach ($file in @('REPLAY.md','CURVES.md','curves.svg','LICENSE','ACKNOWLEDGEMENTS.md','PRIVACY.md','THIRD_PARTY_NOTICES.md')) {
+foreach ($file in @('REPLAY.md','CURVES.md','curves.svg','LICENSE','ACKNOWLEDGEMENTS.md','PRIVACY.md','POWER_POLICY.md','THIRD_PARTY_NOTICES.md')) {
     Copy-Item -LiteralPath $file -Destination $package
 }
 Copy-Item -LiteralPath packaging/QUICKSTART.md -Destination $package
@@ -33,7 +33,7 @@ $commit = git rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source commit' }
 "Version: $version`nCommit: $commit`nPlatform: Windows x64`nUnsigned build from project source." | Set-Content -LiteralPath (Join-Path $package 'BUILD-INFO.txt') -Encoding UTF8
 # The default preset is an embedded resource. Never package runtime state.
-$expected = @('ACKNOWLEDGEMENTS.md','BUILD-INFO.txt','CURVES.md','curves.svg','FanCurve.exe','LICENSE','PRIVACY.md','QUICKSTART.md','README.md','REPLAY.md','THIRD_PARTY_NOTICES.md')
+$expected = @('ACKNOWLEDGEMENTS.md','BUILD-INFO.txt','CURVES.md','curves.svg','FanCurve.exe','LICENSE','PRIVACY.md','POWER_POLICY.md','QUICKSTART.md','README.md','REPLAY.md','THIRD_PARTY_NOTICES.md')
 $actual = @(Get-ChildItem -LiteralPath $package -Force)
 if (@($actual | Where-Object { $_.PSIsContainer }).Count -or
     (Compare-Object $expected @($actual | ForEach-Object { $_.Name }))) { throw 'Release file list mismatch' }
@@ -41,4 +41,24 @@ $zip = Join-Path $dist ($packageName + '.zip')
 Compress-Archive -LiteralPath $package -DestinationPath $zip
 $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 "$digest  $packageName.zip" | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ASCII
-Write-Output "Created $packageName.zip"
+$policyName = "thinkbook16plus-fan-ac-policy-$version-windows-x64"
+$policyDir = Join-Path $dist $policyName
+New-Item -ItemType Directory -Path $policyDir | Out-Null
+$policyBinary = Join-Path $policyDir 'FanACPolicy.exe'
+Copy-Item -LiteralPath 'build\FanACPolicy.exe' -Destination $policyBinary
+$pinned=$assembly.GetManifestResourceStream('FanCurve.PolicyDigest')
+if($null -eq $pinned){throw 'Missing policy fingerprint'}
+$reader=[IO.StreamReader]::new($pinned)
+try {
+    if ($reader.ReadToEnd().Trim() -ne (Get-FileHash -LiteralPath $policyBinary -Algorithm SHA256).Hash) { throw 'Unpaired watchdog' }
+} finally { $reader.Dispose() }
+$policyDocs = @('ACKNOWLEDGEMENTS.md','BUILD-INFO.txt','LICENSE','PRIVACY.md','POWER_POLICY.md','THIRD_PARTY_NOTICES.md')
+foreach($file in $policyDocs){Copy-Item -LiteralPath (Join-Path $package $file) -Destination $policyDir}
+$items = @(Get-ChildItem -LiteralPath $policyDir -Force)
+if(@($items | Where-Object { $_.PSIsContainer }).Count -or
+   (Compare-Object ($policyDocs + 'FanACPolicy.exe') @($items | ForEach-Object { $_.Name }))) { throw 'Policy file list mismatch' }
+$policyZip = Join-Path $dist ($policyName + '.zip')
+Compress-Archive -LiteralPath $policyDir -DestinationPath $policyZip
+$pHash = (Get-FileHash -LiteralPath $policyZip -Algorithm SHA256).Hash.ToLowerInvariant()
+"$pHash  $policyName.zip" | Add-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ASCII
+Write-Output "Created $packageName.zip and $policyName.zip"

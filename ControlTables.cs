@@ -105,12 +105,15 @@ namespace ThinkBookFanCurve {
         long lastCpu=Int64.MinValue;
         internal int Winner {get;private set;}
         internal int Target {get;private set;}
-        internal FanState(int index) {fan=index;Winner=-1;}
+        readonly int filterLimit;
+        internal FanState(int index,FanMode mode=FanMode.Factory) {
+            fan=index;Winner=-1;filterLimit=StockProfiles.FilterLimit(mode,index);
+        }
         void Integrate(FanStep[] curve,int channel,int raw) {
             int x=Filtered[channel],slot=Levels[channel];
             if(ready) {
                 x+=20*(raw-x/100);
-                int threshold=fan==0?3400:3700;
+                int threshold=filterLimit;
                 if(slot>0 && curve[slot].Rpm(fan)>=threshold &&
                     (curve[slot-1].Rpm(fan)>=threshold || raw>=curve[slot].Leave))x=100*raw;
             } else {
@@ -158,10 +161,13 @@ namespace ThinkBookFanCurve {
     }
 
     internal sealed class ThermalBank {
-        internal readonly FanState[] Fans={new FanState(0),new FanState(1)};
+        internal readonly FanState[] Fans;
         internal FanStep[][] Tables {get;private set;}
         int offset;
-        internal ThermalBank(FanStep[][] groups,int bias){Tables=groups;offset=bias;}
+        internal ThermalBank(FanStep[][] groups,int bias,FanMode mode=FanMode.Factory){
+            Tables=groups;offset=bias;
+            Fans=new[]{new FanState(0,mode),new FanState(1,mode)};
+        }
         internal void Reconfigure(FanStep[][] groups,int bias) {
             // Editing one row must not clear a warm accumulator or drop the
             // other four active slots back to their startup levels.
@@ -194,8 +200,8 @@ namespace ThinkBookFanCurve {
         internal int Transition;
         internal string Describe() {
             if(Trigger!=null)return "强制档 · "+Trigger;
-            var a=Bank.Source(0,Mode==FanMode.Balance?2200:1500);
-            var b=Bank.Source(1,Mode==FanMode.Balance?2200:1900);
+            var a=Bank.Source(0,Schedule.Padded(Mode)?2200:1500);
+            var b=Bank.Source(1,Schedule.Padded(Mode)?2200:1900);
             return a==b?a:"扇 1 "+a+" · 扇 2 "+b;
         }
     }
@@ -203,7 +209,7 @@ namespace ThinkBookFanCurve {
     internal sealed class Dispatch {
         readonly FanStep[][] reference=FanPlan.Reference();
         readonly OverrideState forced=new OverrideState();
-        ThermalBank stock,custom;
+        ThermalBank stock,custom,quiet,performance,geek;
         FanPlan plan;
         double last=double.NaN;
         FanMode? previous;
@@ -212,6 +218,9 @@ namespace ThinkBookFanCurve {
         internal Dispatch(FanPlan settings) {plan=settings;Reset();}
         internal void Reset() {
             stock=new ThermalBank(reference,0);
+            quiet=new ThermalBank(StockProfiles.For(FanMode.Quiet),0,FanMode.Quiet);
+            performance=new ThermalBank(StockProfiles.For(FanMode.Performance),0,FanMode.Performance);
+            geek=new ThermalBank(StockProfiles.For(FanMode.Geek),0,FanMode.Geek);
             custom=new ThermalBank(plan.Groups,plan.Offset);
             forced.Reset();last=double.NaN;previous=null;
         }
@@ -227,13 +236,15 @@ namespace ThinkBookFanCurve {
             if(now<last || now-last>6)Reset();
             last=now;
             var raw=StepTable.Inputs(s);
-            // Advance both banks independently so switching cannot reinterpret
-            // a custom slot as a factory slot or erase factory hysteresis.
+            // Every mode keeps its own hysteresis and input history across a switch.
             stock.Visit(s,raw);custom.Visit(s,raw);
+            quiet.Visit(s,raw);performance.Visit(s,raw);geek.Visit(s,raw);
             if(previous!=mode)forced.Reset();
             previous=mode;
-            var bank=mode==FanMode.Custom?custom:stock;
-            var pair=mode==FanMode.Balance?bank.Target(2200,2200):bank.Target(1500,1900);
+            if(mode==FanMode.Linked)throw new InvalidOperationException("联动策略尚未解析。");
+            var bank=mode==FanMode.Custom?custom:mode==FanMode.Quiet?quiet:
+                mode==FanMode.Performance?performance:mode==FanMode.Geek?geek:stock;
+            var pair=Schedule.Padded(mode)?bank.Target(2200,2200):bank.Target(1500,1900);
             var decision=new Decision {Target=pair,Bank=bank,Mode=mode,Inputs=raw};
             if(mode==FanMode.Custom && plan.Override!=null) {
                 var options=plan.Override;
