@@ -50,7 +50,7 @@ namespace ThinkBookFanCurve {
         // The SDK may call these from other threads throughout the session.
         static readonly Delegate[] callbacks={
             new AppCreate(Attach),new AppCall(Detach),new AppCall(Suspend),new AppCall(Resume),
-            new InterfaceCall(p=>Text(p,"0.4.0")),null,
+            new InterfaceCall(p=>Text(p,"0.4.1")),null,
             new AppIntro((app,p)=>Text(p,"FanCurve read-only sensor monitor")),
             new InterfaceCall(p=>Text(p,"FanCurve read-only board temperatures")),
             new InterfaceCall(p=>Text(p,"FanCurveReader")),null,

@@ -280,7 +280,7 @@ static class RegressionTests {
    typeof(MainForm).GetMethod("RequestExit",flags).Invoke(shutdownForm,null);
   }
   File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"regression-test.txt"),
-    "PASS: sensor validation, retry and timeout isolation, four group migration, hysteresis and dual-fan arbitration, override isolation, timed transitions, clock changes, manual cancellation, watchdog, power changes, critical handoff, hardware-mode reassertion, tray lifecycle. No hardware writes.");
+    "PASS: sensor validation, retry and timeout isolation, four group migration, hysteresis and dual-fan arbitration, override isolation, timed transitions, clock changes, manual cancellation, watchdog, power changes, critical handoff, observation-only mode changes, per-fan recovery, tray lifecycle. No hardware writes.");
   return 0;
  }
 }

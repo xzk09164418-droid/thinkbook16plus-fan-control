@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Collections.Generic;
+using System.Globalization;
 namespace ThinkBookFanCurve {
     // Only read policy selection here. A persistent change can make the EC
     // reload its table and cancel manual control; never write the registry.
@@ -21,12 +23,54 @@ namespace ThinkBookFanCurve {
     internal sealed class PolicyChange {
         string stable,next;
         double since;
+        internal string Stable {get{return stable;}}
         internal bool Updated(string value,double now) {
             if(value==null || value==stable) {next=null;return false;}
             if(stable==null){stable=value;return false;}
             if(value!=next || now<since){next=value;since=now;return false;}
             if(now-since<1.5)return false;
             stable=value;next=null;return true;
+        }
+    }
+    // Feedback belongs to the preceding command. Keep ordinary logging small
+    // but preserve the short lead-in and recovery of any observed drop.
+    internal sealed class FeedbackLog {
+        readonly Queue<string> previous=new Queue<string>();
+        double begin,last=double.NaN,traceUntil=double.NegativeInfinity;
+        int n,min1,min2,max1,max2,zero1,zero2,tracking;
+        bool below;
+        FanMode mode;
+        static string Time(double value){return value.ToString("F2",CultureInfo.InvariantCulture);}
+        internal void Flush() {
+            if(n==0)return;
+            Files.Log("RPM_WINDOW mode="+mode+" count="+n+" span="+Time(last-begin)+
+                " min="+min1+"/"+min2+" max="+max1+"/"+max2+
+                " zeros="+zero1+"/"+zero2+" within200="+tracking);
+            n=zero1=zero2=tracking=0;
+        }
+        internal void Observe(double now,Snapshot s,int[] prior,FanMode current,bool changed,bool repair) {
+            if(prior==null)return;
+            if(now<last || now-last>6) {
+                Flush();previous.Clear();below=false;traceUntil=double.NegativeInfinity;
+            }
+            if(n>0 && current!=mode)Flush();
+            if(n==0){begin=now;mode=current;min1=max1=s.Fan1;min2=max2=s.Fan2;}
+            last=now;n++;
+            min1=Math.Min(min1,s.Fan1);max1=Math.Max(max1,s.Fan1);
+            min2=Math.Min(min2,s.Fan2);max2=Math.Max(max2,s.Fan2);
+            if(s.Fan1==0)zero1++;
+            if(s.Fan2==0)zero2++;
+            if(Math.Abs(prior[0]-s.Fan1)<=200 && Math.Abs(prior[1]-s.Fan2)<=200)tracking++;
+            string item=Time(now)+"@"+s.Fan1+"/"+s.Fan2+"~"+prior[0]+"/"+prior[1]+"@"+(s.PlatformMode??"-");
+            bool low=s.Fan1<1000 || s.Fan2<1000;
+            if(changed || repair || low!=below) {
+                Files.Log("RPM_EVENT platformChanged="+changed+" retry="+repair+" below1000="+low+
+                    " mode="+current+" history="+String.Join(",",previous.ToArray())+" current="+item);
+                traceUntil=now+5;
+            } else if(now<=traceUntil)Files.Log("RPM_TRACE "+item);
+            below=low;
+            previous.Enqueue(item);if(previous.Count>5)previous.Dequeue();
+            if(now-begin>=29)Flush();
         }
     }
     public sealed class Controller : IDisposable {
@@ -49,9 +93,8 @@ namespace ThinkBookFanCurve {
         Dispatch dispatch;
         PolicyChange platform;
         OptionalTransition[] ramps;
-        double lastWrite1,lastWrite2,lastLog,changedAt,lastRepair;
-        int repairs;
-        bool pendingOwnerCheck;
+        double lastWrite1,lastWrite2,lastLog,changedAt;
+        FeedbackLog observations;
 
         public Controller(Backend hw,Guard guard):this(hw,guard,null,()=>DateTimeOffset.UtcNow) {}
         internal Controller(IFanHardware hw,Guard guard,Func<double> clock,Func<DateTimeOffset> wall) {
@@ -86,8 +129,10 @@ namespace ThinkBookFanCurve {
         }
         void ResetFeedback() {
             LastTarget=Goal=null;Selected=null;
-            lastLog=lastWrite1=lastWrite2=lastRepair=double.NegativeInfinity;
-            deviation.Reset();repairs=0;pendingOwnerCheck=false;platform=new PolicyChange();
+            lastLog=lastWrite1=lastWrite2=double.NegativeInfinity;
+            if(observations!=null)observations.Flush();
+            observations=new FeedbackLog();
+            deviation.Reset();platform=new PolicyChange();
             ramps=new[]{new OptionalTransition(),new OptionalTransition()};
         }
         public void Restore() {
@@ -138,18 +183,22 @@ namespace ThinkBookFanCurve {
                               ramps[1].Next(now,seed2,Goal[1],Selected.Transition)};
                 if(target[0]<1500 || target[0]>4500 || target[1]<1900 || target[1]>4800 ||
                    target[0]%100!=0 || target[1]%100!=0)throw new InvalidDataException("无效目标，取消接管。");
-                if(platform.Updated(s.PlatformMode,now))pendingOwnerCheck=true;
-                bool correction=!initial && deviation.Observe(now,now-lastWrite1,now-lastWrite2,
+                // Repeated manual commands can reset the EC's compensated PWM.
+                // Only log a platform change. A stable tach reading never
+                // licenses another write to the same fan at the same target.
+                string oldPlatform=platform.Stable;
+                bool modeChanged=platform.Updated(s.PlatformMode,now);
+                if(modeChanged)Files.Log("PLATFORM_CHANGE from="+oldPlatform+" to="+platform.Stable+
+                    " mode="+Mode+" feedback="+s.Fan1+"/"+s.Fan2+" observe only");
+                if(!initial)deviation.Observe(now,now-lastWrite1,now-lastWrite2,
                     LastTarget[0],LastTarget[1],s.Fan1,s.Fan2);
-                // Only a confirmed mode reload or sustained low feedback permits
-                // repeating a command. Never trim transient or protective overspeed.
-                bool modeRepair=pendingOwnerCheck && now-lastRepair>=8;
-                bool lowRepair=correction && now-lastRepair>=Math.Min(60,8*(1<<Math.Min(3,repairs)));
-                bool force=modeRepair || lowRepair;
                 bool change1=initial || target[0]!=LastTarget[0];
                 bool change2=initial || target[1]!=LastTarget[1];
-                bool first=change1 || modeRepair || (lowRepair && deviation.Fan1Due);
-                bool second=change2 || modeRepair || (lowRepair && deviation.Fan2Due);
+                bool repair1=!change1 && deviation.Fan1Due;
+                bool repair2=!change2 && deviation.Fan2Due;
+                bool first=change1 || repair1,second=change2 || repair2;
+                bool force=repair1 || repair2;
+                observations.Observe(now,s,LastTarget,Mode,modeChanged,force);
                 if(first || second) {
                     if(!Guard.Armed.WaitOne(0)) {
                         Files.Mark();Guard.Pulse.Set();Guard.Armed.Set();
@@ -159,19 +208,17 @@ namespace ThinkBookFanCurve {
                     if(first){Hardware.Write(Backend.Fan1Id,target[0]);lastWrite1=seconds();}
                     if(second){Hardware.Write(Backend.Fan2Id,target[1]);lastWrite2=seconds();}
                     LastTarget=target;
-                    deviation.Wrote(first,second);
+                    string cause=(repair1?deviation.Reason1:"-")+"/"+(repair2?deviation.Reason2:"-");
+                    deviation.Wrote(now,first,second,repair1,repair2);
                     changedAt=now;lastLog=double.NegativeInfinity;
-                    if(force) {
-                        lastRepair=now;repairs=Math.Min(4,repairs+1);
-                        if(modeRepair)pendingOwnerCheck=false;
-                    } else if(change1 && change2)repairs=0;
-                    Files.Log((force?(modeRepair?"MODE_REASSERT ":"RPM_REASSERT "):"")+
+                    Files.Log((force?"RPM_REASSERT ":"")+
                         "Target="+target[0]+"/"+target[1]+" CPU="+s.Cpu+" GPU="+s.Gpu+
                         " Goal="+Goal[0]+"/"+Goal[1]+" mode="+Mode+" slots="+Selected.Bank.Slots(0)+
-                        " trigger="+(Selected.Trigger??"-")+" transition="+Selected.Transition);
+                        " trigger="+(Selected.Trigger??"-")+" transition="+Selected.Transition+
+                        " write="+(first?"1":"-")+"/"+(second?"2":"-")+" reason="+cause+
+                        " before="+s.Fan1+"/"+s.Fan2+" platform="+(s.PlatformMode??"-"));
                 } else if(now-lastLog>=30) {
                     int d1=s.Fan1-target[0],d2=s.Fan2-target[1];
-                    if(Math.Abs(d1)<300 && Math.Abs(d2)<300 && now-lastRepair>=30)repairs=0;
                     lastLog=now;
                     Files.Log("RPM_FEEDBACK Target="+target[0]+"/"+target[1]+" Actual="+s.Fan1+"/"+s.Fan2+
                         " Delta="+d1+"/"+d2+" Age="+(now-changedAt).ToString("F1")+
@@ -179,7 +226,8 @@ namespace ThinkBookFanCurve {
                 }
                 Note=Schedule.Label(Mode)+" · "+Selected.Describe()+
                     (IsTransition?" · 过渡至 "+Goal[0]+"/"+Goal[1]+" RPM":"")+
-                    (force?" · 已重新确认接管":"");
+                    (force?" · 已补发"+(repair1 && repair2?"双扇":repair1?"扇 1":"扇 2")+"指令，等待回读":
+                    s.Fan1==0 || s.Fan2==0?" · 转速回读为零，正在复核":"");
                 Guard.Pulse.Set();
             } finally {Guard.Gate.ReleaseMutex();}
         }

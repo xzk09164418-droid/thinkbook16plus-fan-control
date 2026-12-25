@@ -14,8 +14,8 @@ using System.Windows.Forms.DataVisualization.Charting;
 using System.Web.Script.Serialization;
 
 [assembly:System.Reflection.AssemblyTitle("FanCurve")]
-[assembly:System.Reflection.AssemblyVersion("0.4.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.4.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.4.1.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.4.1.0")]
 
 namespace ThinkBookFanCurve {
     public sealed class Snapshot {
@@ -485,25 +485,70 @@ namespace ThinkBookFanCurve {
         public void Dispose() {if(Child!=null)Stop.Set();Pulse.Dispose();Armed.Dispose();Fault.Dispose();Ready.Dispose();Stop.Dispose();Gate.Dispose();if(Child!=null)Child.Dispose();}
     }
     public sealed class RpmDeviationMonitor {
-        // WMI reports 100 RPM steps. Only persistent underspeed can request a correction.
-        // Do not try to suppress a firmware speed-up or the transient overshoot after a write.
+        // A mode change alone is not evidence that a manual target was lost.
+        // Count observations and rate-limit repairs independently for each fan.
         sealed class Fan {
             internal int Count;
             internal double Duration;
             internal bool Due;
-            double first,last=double.NaN;
-            int target;
-            public void Reset() {Count=0;Duration=0;Due=false;last=double.NaN;}
+            internal string Reason {get{return !Due?"-":band==2?"zero":band==1?"slow":"low";}}
+            double first,last=double.NaN,lastRepair=double.NegativeInfinity,healthySince=double.NaN,weakSince;
+            int target,band=-1,repairs,weakCount;
+            void ClearRun() {Count=weakCount=0;Duration=0;Due=false;band=-1;}
+            public void Reset() {
+                ClearRun();target=repairs=0;last=healthySince=double.NaN;
+                lastRepair=double.NegativeInfinity;
+            }
+            public void Written(double now,bool correction) {
+                ClearRun();healthySince=double.NaN;
+                if(correction) {
+                    lastRepair=now;repairs=Math.Min(4,repairs+1);
+                }
+            }
             public void Observe(double now,double age,int requested,int actual) {
                 Due=false;
-                if(target!=requested || now<last || now-last>6)Reset();
-                target=requested;
+                if(now<last)Reset();
                 if(now==last)return;
-                bool stalled=actual==0;
-                if(age<(stalled?6:10) || requested-actual<300) {Reset();return;}
+                if(target!=requested || now-last>6 || (band>0 && now-last>2.5)) {
+                    ClearRun();healthySince=double.NaN;
+                }
+                target=requested;last=now;
+                if(actual<0 || actual>6500 || requested<=0 || age<0) {
+                    ClearRun();healthySince=double.NaN;return;
+                }
+                if(requested-actual<300) {
+                    ClearRun();
+                    // Overspeed is not a reason to fight an EC protection boost.
+                    if(Math.Abs(requested-actual)>=300)healthySince=double.NaN;
+                    else {
+                        if(double.IsNaN(healthySince))healthySince=now;
+                        if(now-healthySince>=6){repairs=0;lastRepair=double.NegativeInfinity;}
+                    }
+                    return;
+                }
+                healthySince=double.NaN;
+                // A zero tach sample may be a stale EC cache entry. It cannot
+                // inherit the time spent in a nonzero underspeed run.
+                int current=actual==0?2:actual<1000?1:0;
+                if(current==0 && age<10){ClearRun();return;}
+                if(band!=current) {
+                    Count=0;Duration=0;
+                    if(current==0 || band<=0)weakCount=0;
+                }
+                band=current;
                 if(Count==0)first=now;
-                last=now;Count++;Duration=now-first;
-                Due=stalled ? Count>=2 && Duration>=1.5 : Count>=3 && Duration>=3.5;
+                Count++;Duration=now-first;
+                if(band>0 && weakCount++==0)weakSince=now;
+                // Allow initial spin-up. Once running, two consecutive zero
+                // readings can be acted on at the next one-second sample.
+                bool stopped=band==2 && Count>=2 && Duration>=0.8 && age>=3;
+                // A rotor can coast below 1000 without reporting exactly zero
+                // on every poll. Require three samples for that mixed case.
+                bool slow=band>0 && weakCount>=3 && now-weakSince>=1.8 && age>=4;
+                bool sustained=stopped || slow || (band==0 && Count>=3 && Duration>=3.5);
+                double retry=band>0?Math.Min(30,4*(1<<Math.Max(0,repairs-1))):
+                    Math.Min(60,12*(1<<Math.Max(0,repairs-1)));
+                Due=sustained && now-lastRepair>=retry;
             }
         }
         readonly Fan first=new Fan(),second=new Fan();
@@ -511,6 +556,8 @@ namespace ThinkBookFanCurve {
         public double Duration {get {return Math.Max(first.Duration,second.Duration);}}
         public bool Fan1Due {get {return first.Due;}}
         public bool Fan2Due {get {return second.Due;}}
+        internal string Reason1 {get{return first.Reason;}}
+        internal string Reason2 {get{return second.Reason;}}
         public void Reset() {first.Reset();second.Reset();}
         public bool Observe(double now,double age,int target1,int target2,int actual1,int actual2) {
             return Observe(now,age,age,target1,target2,actual1,actual2);
@@ -521,6 +568,10 @@ namespace ThinkBookFanCurve {
             return Fan1Due || Fan2Due;
         }
         public void Wrote(bool fan1,bool fan2) {if(fan1)first.Reset();if(fan2)second.Reset();}
+        internal void Wrote(double now,bool fan1,bool fan2,bool repair1,bool repair2) {
+            if(fan1)first.Written(now,repair1);
+            if(fan2)second.Written(now,repair2);
+        }
     }
     // If a genuine overtemperature persists while under-speed, let the machine's
     // own cooling policy take over. No out-of-budget RPM commands are ever sent.

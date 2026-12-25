@@ -150,12 +150,12 @@ internal static class SensorTests {
                 Check(c.Mode==FanMode.Custom && device.First==2700 && device.Second==2900,"saved custom preset");
                 Check(device.Writes==2 && guard.Armed.WaitOne(0) && File.Exists(Files.Marker),"no periodic overwrite");
                 platform="0/5";tick();tick();Check(device.Writes==2,"transient mode change");
-                tick();Check(device.Writes==4 && device.Releases==0,"confirmed mode reload reasserts once");
-                for(int i=0;i<20;i++)tick();Check(device.Writes==4,"mode reassert storm");
+                tick();Check(device.Writes==2 && device.Releases==0,"mode alone repeated healthy targets");
+                for(int i=0;i<20;i++)tick();Check(device.Writes==2,"mode reassert storm");
                 device.First=1600;for(int i=0;i<6;i++)tick();
-                Check(device.First==2700 && device.Second==2900 && device.Writes==5,"single fan lost manual target");
+                Check(device.First==2700 && device.Second==2900 && device.Writes==3,"single fan lost manual target");
                 device.First=3900;for(int i=0;i<15;i++)tick();
-                Check(device.Writes==5,"protective overspeed");
+                Check(device.Writes==3,"protective overspeed");
                 device.First=2700;
                 clock=mid.AddSeconds(-1);tick();
                 Check(c.Mode==FanMode.Balance && c.Active && device.Releases==0 && device.First==2200 && device.Second==2200,"hot switch at midnight");
@@ -196,6 +196,66 @@ internal static class SensorTests {
                 c.Restore();
             } finally {c.Dispose();}
         }
+    }
+    static void CheckFeedbackOwnership() {
+        var cfg=Example();var hw=new Fake();
+        var start=new DateTimeOffset(2000,1,1,13,0,0,TimeSpan.FromHours(8));
+        double now=0;
+        string platform="0/4";
+        var name=@"Local\FanCurveTest."+Guid.NewGuid().ToString("N");
+        using(var guard=new Guard(name,name+".gate")) {
+            guard.Child=Process.GetCurrentProcess();
+            using(var c=new Controller(hw,guard,()=>now,()=>start.AddSeconds(now))) {
+                Action<int,int> tick=(a,b)=>{
+                    now++;
+                    c.Tick(new Snapshot {At=start.AddSeconds(now).DateTime,PlatformMode=platform,
+                        Cpu=53,Gpu=44,Fan1=a,Fan2=b,Board=Frame(44,46,35,45)});
+                };
+                c.Enable(cfg);
+                for(int i=0;i<100;i++) {
+                    platform=(i/4%2==0)?"0/4":"3/4";
+                    tick(2700,2900);
+                }
+                Check(hw.Writes==2 && hw.Releases==0,"healthy fans rewritten on platform changes");
+                for(int i=0;i<24;i++) {
+                    platform=(i/3%2==0)?"1/4":"3/5";
+                    tick(i%8==0?0:2700,i%8==0?0:2900);
+                }
+                Check(hw.Writes==2 && hw.Releases==0,"one zero triggered a repair");
+                tick(0,2900);Check(hw.Writes==2,"first zero acted on");
+                tick(0,2900);Check(hw.Writes==3 && hw.Calls[2]=="1:2700","failed to recover only fan 1");
+                tick(0,0);tick(0,0);
+                Check(hw.Writes==4 && hw.Calls[3]=="2:2900","cooldown suppressed independent fan 2");
+                for(int i=0;i<12;i++)tick(2700,2900);
+                tick(0,0);tick(0,0);
+                Check(hw.Writes==6 && hw.Calls[4]=="1:2700" && hw.Calls[5]=="2:2900","dual loss after recovery");
+                for(int i=0;i<14;i++)tick(2700,2900);
+                tick(400,2900);tick(0,2900);
+                Check(hw.Writes==6,"a single zero inherited a partial slowdown");
+                tick(500,2900);
+                Check(hw.Writes==7 && hw.Calls[6]=="1:2700","coasting fan was missed");
+                for(int i=0;i<25;i++)tick(3300,3600);
+                Check(hw.Writes==7,"protective rise was overridden");
+                for(int i=0;i<120;i++)tick(2700,0);
+                Check(hw.Writes>=10 && hw.Writes<=14 && hw.Calls.Skip(7).All(x=>x=="2:2900"),
+                    "persistent stall backoff or cross-fan write");
+                Check(hw.Releases==0 && guard.Armed.WaitOne(0),"premature firmware handoff");
+                c.Restore();
+                Check(hw.Releases==1 && !File.Exists(Files.Marker),"control not released explicitly");
+            }
+        }
+        var monitor=new RpmDeviationMonitor();
+        Func<double,double,int,bool> slow=(time,age,rpm)=>monitor.Observe(time,age,3200,3200,rpm,3200);
+        Check(!slow(0,30,0) && !slow(0,30,0) && !slow(0.2,30.2,0),"duplicated or near-simultaneous tach");
+        Check(!slow(4,34,0) && slow(5,35,0),"long gap counted as continuous");
+        monitor.Reset();
+        Check(!slow(1,1,0) && !slow(2,2,0) && slow(3,3,0),"startup settling or sustained zero");
+        monitor.Reset();
+        Check(!slow(0,15,0) && !slow(1,16,3200) && !slow(2,17,0) && !slow(3,18,3200),"transient zero");
+        monitor.Reset();
+        Check(!slow(0,15,2900) && !slow(2,17,2900) && !slow(4,19,0) && slow(5,20,0),"zero must not inherit low feedback time");
+        monitor.Reset();
+        Check(!slow(0,15,-1) && !slow(1,16,0) && !slow(2,17,7000),"invalid feedback");
     }
     static void CheckChannels() {
         var p=Example();var d=new Dispatch(p);
@@ -342,7 +402,7 @@ internal static class SensorTests {
         try{f.Validate();throw new Exception("unquantized input accepted");}catch(InvalidDataException){}
     }
     public static void Run() {
-        Parse();CheckPublicCache();CheckProfiles();CheckChannels();CheckModes();CheckOverrides();CheckPowerTables();
+        Parse();CheckPublicCache();CheckProfiles();CheckChannels();CheckModes();CheckOverrides();CheckPowerTables();CheckFeedbackOwnership();
         Console.WriteLine("PASS: IPF/ETW fallback, 14 sensors, 4 groups, 5 inputs, power tables, clock switching, guards and optional transitions.");
     }
 }
