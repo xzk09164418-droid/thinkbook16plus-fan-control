@@ -197,6 +197,100 @@ internal static class SensorTests {
             } finally {c.Dispose();}
         }
     }
+    static void CheckTachCadence() {
+        var pace=new PollCadence();
+        int full=0,half=0;
+        for(int i=0;i<120;i++){
+            double time=i*0.5;
+            var kind=pace.Select(time,5,true,true);
+            if(kind==PollJob.Full)full++;
+            if(kind==PollJob.Tach)half++;
+            Check(pace.Select(time+0.05,5,true,true)==PollJob.Skip,"rapid notification produced another poll");
+        }
+        Check(full==60 && half==60,"fast feedback changed control cadence");
+        Check(pace.Select(60,5,true,true)==PollJob.Full,"full sample due");
+        pace.SkipTachFor(60,30);
+        Check(pace.Select(60.5,5,true,true)==PollJob.Skip && pace.Select(61,5,true,true)==PollJob.Full,
+            "slow optional reads must not postpone primary control");
+        Check(pace.Select(61.1,6,true,true)==PollJob.Full && pace.Select(61.2,7,false,false)==PollJob.Full,
+            "power changes must start from full sample");
+        Check(pace.Select(100,7,true,true)==PollJob.Full && pace.Select(100.5,7,true,false)==PollJob.Skip,
+            "disabled extra sample reached hardware");
+        Check(pace.Select(101,7,true,true)==PollJob.Full && pace.Select(101.5,7,true,true)==PollJob.Tach,
+            "extra reads failed to resume");
+        var monitor=new RpmDeviationMonitor();
+        int[] targets={3200,3200};
+        Action<double,int> probe=(t,rpm)=>monitor.ObserveTach(t,10+t,10+t,targets,new TachReading(rpm,3200,null));
+        Func<double,int,bool> fullRead=(t,rpm)=>monitor.Observe(t,10+t,3200,3200,rpm,3200);
+        Check(!fullRead(0,0),"unconfirmed zero on primary read");
+        probe(0.44,0);Check(!monitor.Fan1Due,"short or duplicate stop sample");
+        probe(0.50,3200);Check(!fullRead(1,0),"healthy interleaved sample ignored");
+        probe(1.51,0);Check(monitor.Fan1Due && !monitor.Fan2Due,"confirmed stop not isolated");
+        monitor.Reset();
+        for(int i=0;i<4;i++) {
+            Check(!fullRead(i,2700),"ordinary deficit confirmed too early");
+            probe(i+0.5,2700);Check(!monitor.Fan1Due,"ordinary deficit repaired from optional read");
+        }
+        Check(fullRead(4,2700) && !monitor.Fan2Due,"primary deficit recovery disrupted");
+        monitor.Reset();
+        Check(!fullRead(0,0) && fullRead(1,0),"zero recovery depends on optional reads");
+        foreach(int invalid in new[]{-1,6501,Int32.MaxValue}) {
+            try{new TachReading(invalid,3300,"0/4");throw new Exception("invalid tach accepted");}catch(InvalidDataException){}
+        }
+        var plan=Example();
+        var hw=new Fake();
+        var start=new DateTimeOffset(2000,1,2,13,0,0,TimeSpan.FromHours(8));
+        double now=0;int temp=55;
+        var name=@"Local\HalfStep."+Guid.NewGuid().ToString("N");
+        using(var g=new Guard(name,name+".gate")){
+            g.Child=Process.GetCurrentProcess();
+            using(var c=new Controller(hw,g,()=>now,()=>start.AddSeconds(now))){
+                Action<double,int,int> tick=(t,a,b)=>{
+                    now=t;var board=Frame(45,42,35,44);board.SampleTime[0]=t;
+                    c.Tick(new Snapshot{At=start.AddSeconds(t).DateTime,Cpu=temp,Gpu=42,Fan1=a,Fan2=b,
+                        PlatformMode="0/4",Board=board});
+                };
+                Action<double,int,int> extra=(t,a,b)=>{now=t;c.InspectTach(new TachReading(a,b,"0/4"));};
+                c.Enable(plan);
+                extra(0,0,0);Check(hw.Writes==0,"partial reading acquired control");
+                for(int i=1;i<=10;i++) {
+                    tick(i,2700,2900);
+                    var decision=c.Selected;
+                    var state=decision.Bank.Slots(0);
+                    var filter=decision.Bank.Fans[0].Filtered[0];
+                    g.Pulse.Reset();
+                    extra(i+.5,2700,2900);
+                    Check(c.Selected==decision && decision.Bank.Slots(0)==state && decision.Bank.Fans[0].Filtered[0]==filter,
+                        "partial sensor input advanced curve");
+                    Check(!g.Pulse.WaitOne(0),"partial sensor poll masqueraded as a heartbeat");
+                }
+                Check(hw.Writes==2,"healthy checks repeated a command");
+                tick(11,0,0);extra(11.5,2700,2900);
+                tick(12,0,0);extra(12.5,2700,2900);
+                Check(hw.Writes==2,"single sample dropout reasserted");
+                tick(13,0,0);extra(13.5,0,0);
+                Check(hw.Writes==4 && hw.Calls[2]=="1:2700" && hw.Calls[3]=="2:2900","dual stop on full sample");
+                for(int i=14;i<=24;i++)tick(i,2700,2900);
+                extra(24.5,0,2900);Check(hw.Writes==4,"unconfirmed partial zero");
+                tick(25,0,2900);Check(hw.Writes==5 && hw.Calls[4]=="1:2700","stop began between ticks");
+                tick(26,2700,0);extra(26.5,2700,0);
+                Check(hw.Writes==6 && hw.Calls[5]=="2:2900","second fan delayed by first");
+                for(int i=27;i<=36;i++)tick(i,2700,2900);
+                tick(37,0,0);extra(37.95,0,0);Check(hw.Writes==6,"late tach repaired");
+                tick(38,2700,2900);tick(39,0,0);c.Configure(plan.Copy());extra(39.5,0,0);
+                Check(hw.Writes==6,"stale tach after edit");
+                tick(40,2700,2900);tick(41,0,0);g.Fault.Set();extra(41.5,0,0);g.Fault.Reset();
+                Check(hw.Writes==6,"tach wrote past watchdog fault");
+                tick(42,2700,2900);tick(43,0,0);
+                start=start.AddHours(12);extra(43.5,0,0);start=start.AddHours(-12);
+                Check(hw.Writes==6,"tach across overnight switch");
+                tick(44,2700,2900);temp=100;tick(45,0,0);extra(45.5,0,0);
+                Check(hw.Writes==6 && hw.Releases==1 && !c.CanSampleTach,"tach overrode thermal fallback");
+                c.Restore();extra(46,0,0);Check(hw.Writes==6 && !g.Armed.WaitOne(0),"tap after manual release");
+            }
+        }
+        Console.WriteLine("PASS: interleaved tach checks, unchanged thermal cadence, single/dual recovery and stale-sample rejection.");
+    }
     static void CheckFeedbackOwnership() {
         var cfg=Example();var hw=new Fake();
         var start=new DateTimeOffset(2000,1,1,13,0,0,TimeSpan.FromHours(8));
@@ -402,7 +496,7 @@ internal static class SensorTests {
         try{f.Validate();throw new Exception("unquantized input accepted");}catch(InvalidDataException){}
     }
     public static void Run() {
-        Parse();CheckPublicCache();CheckProfiles();CheckChannels();CheckModes();CheckOverrides();CheckPowerTables();CheckFeedbackOwnership();
+        Parse();CheckPublicCache();CheckProfiles();CheckChannels();CheckModes();CheckOverrides();CheckPowerTables();CheckFeedbackOwnership();CheckTachCadence();
         Console.WriteLine("PASS: IPF/ETW fallback, 14 sensors, 4 groups, 5 inputs, power tables, clock switching, guards and optional transitions.");
     }
 }

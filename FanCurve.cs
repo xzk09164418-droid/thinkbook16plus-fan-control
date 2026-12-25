@@ -14,8 +14,8 @@ using System.Windows.Forms.DataVisualization.Charting;
 using System.Web.Script.Serialization;
 
 [assembly:System.Reflection.AssemblyTitle("FanCurve")]
-[assembly:System.Reflection.AssemblyVersion("0.4.1.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.4.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.4.2.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.4.2.0")]
 
 namespace ThinkBookFanCurve {
     public sealed class Snapshot {
@@ -306,11 +306,12 @@ namespace ThinkBookFanCurve {
                     if(Convert.ToString(item["SMBIOSBIOSVersion"])!="NJCN66WW") throw new Exception("BIOS 版本与实测 NJCN66WW 不符，未启用控制。");
             }
         }
-        public int Read(uint id) {
+        public int Read(uint id) {return Read(id,TimeSpan.FromSeconds(3));}
+        int Read(uint id,TimeSpan limit) {
             lock(sync) {
             using(var input=device.GetMethodParameters("GetFeatureValue")) {
                 input["IDs"]=id;
-                using(var output=device.InvokeMethod("GetFeatureValue",input,new InvokeMethodOptions {Timeout=TimeSpan.FromSeconds(3)})) {
+                using(var output=device.InvokeMethod("GetFeatureValue",input,new InvokeMethodOptions {Timeout=limit})) {
                     if(output==null || output["value"]==null) throw new Exception("WMI 未返回有效数据。");
                     return checked((int)Convert.ToUInt32(output["value"]));
                 }
@@ -343,6 +344,10 @@ namespace ThinkBookFanCurve {
             try {Write(Fan1Id,0);} catch(Exception ex) {failure=ex;}
             try {Write(Fan2Id,0);} catch(Exception ex) {if(failure!=null) throw new Exception("两个自动恢复命令均失败。",ex);return;}
             // One successful 0x84 command restores both fans on this exact firmware.
+        }
+        internal TachReading ReadTach() {
+            var limit=TimeSpan.FromMilliseconds(140);
+            return new TachReading(Read(Fan1Id,limit),Read(Fan2Id,limit),PlatformState.Read());
         }
         public Snapshot ReadSnapshot() {
             int gpu=gpuReader.Read();
@@ -539,9 +544,9 @@ namespace ThinkBookFanCurve {
                 if(Count==0)first=now;
                 Count++;Duration=now-first;
                 if(band>0 && weakCount++==0)weakSince=now;
-                // Allow initial spin-up. Once running, two consecutive zero
-                // readings can be acted on at the next one-second sample.
-                bool stopped=band==2 && Count>=2 && Duration>=0.8 && age>=3;
+                // Allow spin-up and ignore near-duplicate zero readings.
+                // A full or interleaved sample can confirm a sustained stop.
+                bool stopped=band==2 && Count>=2 && Duration>=0.45 && age>=3;
                 // A rotor can coast below 1000 without reporting exactly zero
                 // on every poll. Require three samples for that mixed case.
                 bool slow=band>0 && weakCount>=3 && now-weakSince>=1.8 && age>=4;
@@ -549,6 +554,17 @@ namespace ThinkBookFanCurve {
                 double retry=band>0?Math.Min(30,4*(1<<Math.Max(0,repairs-1))):
                     Math.Min(60,12*(1<<Math.Max(0,repairs-1)));
                 Due=sustained && now-lastRepair>=retry;
+            }
+            public void ObserveTach(double now,double age,int requested,int actual) {
+                Due=false;
+                // Extra samples can clear a false alarm. They only qualify a
+                // repair for a confirmed stop, never for ordinary underspeed.
+                if(actual==0 || requested-actual<300)Observe(now,age,requested,actual);
+                else if(band>0 && actual>0) {
+                    if(actual<1000)Observe(now,age,requested,actual);
+                    else ClearRun();
+                }
+                if(actual!=0)Due=false;
             }
         }
         readonly Fan first=new Fan(),second=new Fan();
@@ -568,6 +584,10 @@ namespace ThinkBookFanCurve {
             return Fan1Due || Fan2Due;
         }
         public void Wrote(bool fan1,bool fan2) {if(fan1)first.Reset();if(fan2)second.Reset();}
+        internal void ObserveTach(double now,double age1,double age2,int[] target,TachReading t) {
+            first.ObserveTach(now,age1,target[0],t.First);
+            second.ObserveTach(now,age2,target[1],t.Second);
+        }
         internal void Wrote(double now,bool fan1,bool fan2,bool repair1,bool repair2) {
             if(fan1)first.Written(now,repair1);
             if(fan2)second.Written(now,repair2);
@@ -898,7 +918,7 @@ namespace ThinkBookFanCurve {
         bool CheckPower() {
             bool online=ReadPowerStatus()==PowerLineStatus.Online;
             bool wasPaused=battery.Paused;
-            timer.Interval=online?(controller!=null && controller.Active?1000:2000):3600000;
+            timer.Interval=online?(controller!=null && controller.Active?500:2000):3600000;
             bool allowed=false,success=false;
             RunAction(()=> {
                 if(!online && boardMonitor!=null)StopBoard(false);
@@ -928,6 +948,7 @@ namespace ThinkBookFanCurve {
             }
             UpdateControls();return allowed;
         }
+        readonly PollCadence cadence=new PollCadence();
         void Poll() {
             if(closing || suspended)return;
             if(exitRequested) {if(!busy)Close();return;}
@@ -938,13 +959,21 @@ namespace ThinkBookFanCurve {
             if(!gpuRecovery.Due(sensorClock.Elapsed.TotalSeconds))return;
             if(controller==null) {TryInitialize();if(controller==null)return;}
             if(controller.Hardware is Backend)StartBoard();
-            busy=true;
             int sampleGeneration=powerGeneration;
             double requestedAt=sensorClock.Elapsed.TotalSeconds;
+            var backend=controller.Hardware as Backend;
+            var job=cadence.Select(requestedAt,sampleGeneration,
+                controller.Active && !pendingAuto && !gpuRecovery.Waiting,
+                backend!=null && controller.CanSampleTach);
+            if(job==PollJob.Skip)return;
+            busy=true;
             // Hardware work stays off the UI thread. Only one poll exists at a time.
             ThreadPool.QueueUserWorkItem(_=> {
-                Snapshot snapshot=null;Exception failure=null;
-                try {snapshot=controller.Hardware.ReadSnapshot();}
+                Snapshot snapshot=null;Exception failure=null;TachReading tach=null;
+                try {
+                    if(job==PollJob.Tach)tach=backend.ReadTach();
+                    else snapshot=controller.Hardware.ReadSnapshot();
+                }
                 catch(Exception ex) {failure=ex;}
                 try {
                     dispatcher.BeginInvoke((Action)(()=> {
@@ -952,6 +981,16 @@ namespace ThinkBookFanCurve {
                         if(exitRequested) {Close();return;}
                         if(suspended || !CheckPower()) {controller.Hardware.PauseGpu();return;}
                         if(sampleGeneration!=powerGeneration)return;
+                        if(job==PollJob.Tach) {
+                            double now=sensorClock.Elapsed.TotalSeconds;
+                            if(failure!=null || tach==null || now-requestedAt>0.30) {
+                                cadence.SkipTachFor(now,30);
+                                Files.Log("TACH_SKIP slow or unavailable optional reading");
+                            } else if(!pendingAuto && !gpuRecovery.Waiting) {
+                                RunAction(()=>controller.InspectTach(tach));
+                            }
+                            return;
+                        }
                         // Never apply a delayed snapshot after a blocked WMI query or UI stall.
                         if(failure==null && sensorClock.Elapsed.TotalSeconds-requestedAt>5)
                             failure=new TimeoutException("传感器采样超时。");

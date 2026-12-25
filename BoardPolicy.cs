@@ -6,16 +6,53 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using System.Globalization;
 namespace ThinkBookFanCurve {
+    // A tach-only read has no temperature fields and cannot advance the
+    // curve, the averaging state, the primary sensor retry or the watchdog.
+    internal sealed class TachReading {
+        internal readonly int First,Second;
+        internal readonly string Platform;
+        internal TachReading(int first,int second,string platform) {
+            if(first<0 || first>6500 || second<0 || second>6500)
+                throw new InvalidDataException("转速复核值超出范围。");
+            First=first;Second=second;Platform=platform;
+        }
+    }
+    internal enum PollJob {Full,Tach,Skip}
+    internal sealed class PollCadence {
+        double full=double.NegativeInfinity,disabledUntil=double.NegativeInfinity;
+        int generation=-1;
+        bool sampled;
+        internal void SkipTachFor(double now,double duration){disabledUntil=now+duration;}
+        internal PollJob Select(double now,int token,bool active,bool allowTach) {
+            // Share the existing worker. Keep primary dispatches one second
+            // apart even if additional power notifications wake the UI.
+            double age=now-full;
+            if(!active || token!=generation || age<0 || age>=0.9) {
+                generation=token;full=now;sampled=false;
+                return PollJob.Full;
+            }
+            if(!allowTach || sampled || age<0.35 || age>0.7 || now<disabledUntil)return PollJob.Skip;
+            sampled=true;return PollJob.Tach;
+        }
+    }
     // Only read policy selection here. A persistent change can make the EC
     // reload its table and cancel manual control; never write the registry.
     internal static class PlatformState {
         internal static string Read() {
             try {
-                const string path=@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\LenovoProcessManagement\Performance\PowerSlider";
-                int caps=Convert.ToInt32(Microsoft.Win32.Registry.GetValue(path,"ITS_FN_Capability",0));
-                object p=Microsoft.Win32.Registry.GetValue(path,(caps&16)!=0?"ITS_CurrentSettingV":"ITS_CurrentSetting",null);
-                object f=Microsoft.Win32.Registry.GetValue(path,"ITS_FanMode",null);
-                if(p!=null && f!=null)return Convert.ToInt32(p)+"/"+Convert.ToInt32(f);
+                const string path=@"SYSTEM\CurrentControlSet\Services\LenovoProcessManagement\Performance\PowerSlider";
+                using(var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(path,false)) {
+                    if(key==null)return null;
+                    int caps=Convert.ToInt32(key.GetValue("ITS_FN_Capability",0));
+                    object p=key.GetValue((caps&16)!=0?"ITS_CurrentSettingV":"ITS_CurrentSetting",null);
+                    object f=key.GetValue("ITS_FanMode",null);
+                    // The OEM slider can move within a single Windows power
+                    // preference. These numeric observations are diagnostics only.
+                    if(p!=null && f!=null)return Convert.ToInt32(p)+"/"+Convert.ToInt32(f)+"/"+
+                        Convert.ToInt32(key.GetValue("ITS_AutomaticModeSetting",-1))+"/"+
+                        Convert.ToInt32(key.GetValue("PowerSlider",-1))+"/"+
+                        Convert.ToInt32(key.GetValue("ITS_SE_CurrentScenario",-1));
+                }
             } catch {}
             return null;
         }
@@ -37,7 +74,7 @@ namespace ThinkBookFanCurve {
     internal sealed class FeedbackLog {
         readonly Queue<string> previous=new Queue<string>();
         double begin,last=double.NaN,traceUntil=double.NegativeInfinity;
-        int n,min1,min2,max1,max2,zero1,zero2,tracking;
+        int n,min1,min2,max1,max2,zero1,zero2,tracking,extra;
         bool below;
         FanMode mode;
         static string Time(double value){return value.ToString("F2",CultureInfo.InvariantCulture);}
@@ -45,31 +82,37 @@ namespace ThinkBookFanCurve {
             if(n==0)return;
             Files.Log("RPM_WINDOW mode="+mode+" count="+n+" span="+Time(last-begin)+
                 " min="+min1+"/"+min2+" max="+max1+"/"+max2+
-                " zeros="+zero1+"/"+zero2+" within200="+tracking);
-            n=zero1=zero2=tracking=0;
+                " zeros="+zero1+"/"+zero2+" within200="+tracking+" extra="+extra);
+            n=zero1=zero2=tracking=extra=0;
         }
         internal void Observe(double now,Snapshot s,int[] prior,FanMode current,bool changed,bool repair) {
+            Record(now,s.Fan1,s.Fan2,s.PlatformMode,prior,current,changed,repair,false);
+        }
+        internal void ObserveTach(double now,TachReading t,int[] prior,FanMode current,bool repair) {
+            Record(now,t.First,t.Second,t.Platform,prior,current,false,repair,true);
+        }
+        void Record(double now,int a,int b,string platform,int[] prior,FanMode current,bool changed,bool repair,bool tach) {
             if(prior==null)return;
             if(now<last || now-last>6) {
                 Flush();previous.Clear();below=false;traceUntil=double.NegativeInfinity;
             }
             if(n>0 && current!=mode)Flush();
-            if(n==0){begin=now;mode=current;min1=max1=s.Fan1;min2=max2=s.Fan2;}
-            last=now;n++;
-            min1=Math.Min(min1,s.Fan1);max1=Math.Max(max1,s.Fan1);
-            min2=Math.Min(min2,s.Fan2);max2=Math.Max(max2,s.Fan2);
-            if(s.Fan1==0)zero1++;
-            if(s.Fan2==0)zero2++;
-            if(Math.Abs(prior[0]-s.Fan1)<=200 && Math.Abs(prior[1]-s.Fan2)<=200)tracking++;
-            string item=Time(now)+"@"+s.Fan1+"/"+s.Fan2+"~"+prior[0]+"/"+prior[1]+"@"+(s.PlatformMode??"-");
-            bool low=s.Fan1<1000 || s.Fan2<1000;
+            if(n==0){begin=now;mode=current;min1=max1=a;min2=max2=b;}
+            last=now;n++;if(tach)extra++;
+            min1=Math.Min(min1,a);max1=Math.Max(max1,a);
+            min2=Math.Min(min2,b);max2=Math.Max(max2,b);
+            if(a==0)zero1++;
+            if(b==0)zero2++;
+            if(Math.Abs(prior[0]-a)<=200 && Math.Abs(prior[1]-b)<=200)tracking++;
+            string item=Time(now)+"@"+a+"/"+b+"~"+prior[0]+"/"+prior[1]+"@"+(platform??"-")+(tach?"t":"");
+            bool low=a<1000 || b<1000;
             if(changed || repair || low!=below) {
                 Files.Log("RPM_EVENT platformChanged="+changed+" retry="+repair+" below1000="+low+
                     " mode="+current+" history="+String.Join(",",previous.ToArray())+" current="+item);
                 traceUntil=now+5;
             } else if(now<=traceUntil)Files.Log("RPM_TRACE "+item);
             below=low;
-            previous.Enqueue(item);if(previous.Count>5)previous.Dequeue();
+            previous.Enqueue(item);if(previous.Count>10)previous.Dequeue();
             if(now-begin>=29)Flush();
         }
     }
@@ -94,6 +137,7 @@ namespace ThinkBookFanCurve {
         PolicyChange platform;
         OptionalTransition[] ramps;
         double lastWrite1,lastWrite2,lastLog,changedAt;
+        double lastFull=double.NegativeInfinity;
         FeedbackLog observations;
 
         public Controller(Backend hw,Guard guard):this(hw,guard,null,()=>DateTimeOffset.UtcNow) {}
@@ -122,14 +166,14 @@ namespace ThinkBookFanCurve {
             var newPlan=edited.Copy();
             var js=new JavaScriptSerializer();
             bool changed=Config.Offset!=newPlan.Offset || js.Serialize(Config.Groups)!=js.Serialize(newPlan.Groups);
-            Config=newPlan;
+            Config=newPlan;lastFull=double.NegativeInfinity;
             dispatch.Configure(Config,changed);
             ApplySchedule();
             Files.Log("CONTROL_EDIT mode="+Mode+" day="+Config.Day+" tablesChanged="+changed);
         }
         void ResetFeedback() {
             LastTarget=Goal=null;Selected=null;
-            lastLog=lastWrite1=lastWrite2=double.NegativeInfinity;
+            lastFull=lastLog=lastWrite1=lastWrite2=double.NegativeInfinity;
             if(observations!=null)observations.Flush();
             observations=new FeedbackLog();
             deviation.Reset();platform=new PolicyChange();
@@ -152,6 +196,35 @@ namespace ThinkBookFanCurve {
             ramps=new[]{new OptionalTransition(),new OptionalTransition()};
             // Keep both the temperature histories and the nonzero manual latch.
             Files.Log("MODE_SWITCH from="+old+" to="+newMode+" day="+Config.Day+" no release");
+        }
+        internal bool CanSampleTach {
+            get {
+                double age=seconds()-lastFull;
+                return Active && !FirmwareCooling && LastTarget!=null && !IsTransition &&
+                    age>=0 && age<0.9 && Schedule.Pick(utcNow(),Config)==Mode;
+            }
+        }
+        internal void InspectTach(TachReading t) {
+            if(!CanSampleTach || !Guard.Alive || !Guard.Lock(0))return;
+            try {
+                // Never acquire control or extend the heartbeat here.
+                if(!CanSampleTach || Guard.Fault.WaitOne(0) || !Guard.Armed.WaitOne(0))return;
+                double now=seconds();
+                deviation.ObserveTach(now,now-lastWrite1,now-lastWrite2,LastTarget,t);
+                bool first=t.First==0 && deviation.Fan1Due;
+                bool second=t.Second==0 && deviation.Fan2Due;
+                observations.ObserveTach(now,t,LastTarget,Mode,first || second);
+                if(!first && !second)return;
+                if(first){Hardware.Write(Backend.Fan1Id,LastTarget[0]);lastWrite1=seconds();}
+                if(second){Hardware.Write(Backend.Fan2Id,LastTarget[1]);lastWrite2=seconds();}
+                deviation.Wrote(now,first,second,first,second);
+                changedAt=now;lastLog=double.NegativeInfinity;
+                Files.Log("RPM_REASSERT Target="+LastTarget[0]+"/"+LastTarget[1]+" mode="+Mode+
+                    " write="+(first?"1":"-")+"/"+(second?"2":"-")+
+                    " reason="+(first?"zero":"-")+"/"+(second?"zero":"-")+
+                    " before="+t.First+"/"+t.Second+" platform="+(t.Platform??"-")+" tachOnly=True");
+                Note=Schedule.Label(Mode)+" · 已复核零回读并补发，等待转速恢复";
+            } finally {Guard.Gate.ReleaseMutex();}
         }
         public void Tick(Snapshot s) {
             if(!Active)return;
@@ -224,6 +297,7 @@ namespace ThinkBookFanCurve {
                         " Delta="+d1+"/"+d2+" Age="+(now-changedAt).ToString("F1")+
                         " CPU="+s.Cpu+" GPU="+s.Gpu+" mode="+Mode);
                 }
+                lastFull=s.Cpu>=95 || s.Gpu>=80?double.NegativeInfinity:now;
                 Note=Schedule.Label(Mode)+" · "+Selected.Describe()+
                     (IsTransition?" · 过渡至 "+Goal[0]+"/"+Goal[1]+" RPM":"")+
                     (force?" · 已补发"+(repair1 && repair2?"双扇":repair1?"扇 1":"扇 2")+"指令，等待回读":
