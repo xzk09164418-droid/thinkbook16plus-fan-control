@@ -157,6 +157,24 @@ internal static class SafetyTests {
     static EventWaitHandle Event(string key,string type) {
         return new EventWaitHandle(false,EventResetMode.ManualReset,key+"."+type);
     }
+    static void DelayedWrite() {
+        string key=NewKey();var hw=new Sim();
+        using(var g=new Guard(key,key+".gate"))
+        using(var started=new ManualResetEvent(false))
+        using(var finish=new ManualResetEvent(false)) {
+            hw.OnWrite=id=>{started.Set();finish.WaitOne(2000);};
+            var channel=new SafetyChannel(g,Backend.Fan1Id,4500,()=>hw,()=>true);
+            channel.Tick(0);
+            try {
+                Check(started.WaitOne(1500),"delayed write absent");
+                channel.Tick(6);
+                Check(!channel.Verified && hw.A==1,"blocked write counted as motion");
+            }finally{finish.Set();}
+            Check(SpinWait.SpinUntil(()=>!channel.Writing,1500),"delayed write did not drain");
+            channel.Tick(6.1);
+            Check(SpinWait.SpinUntil(()=>channel.Verified,1500) && hw.A==1,"retry displaced first post-write read");
+        }
+    }
     internal static int Child(string key) {
         Guid test;
         if(!key.StartsWith(Prefix,StringComparison.Ordinal) ||
@@ -214,10 +232,14 @@ internal static class SafetyTests {
                         Console.WriteLine("PASS: independent process requested both maxima after {0} ms with main gate held and fan 1 blocked.",timer.ElapsedMilliseconds);
                     } finally {g.Gate.ReleaseMutex();proceed.Set();}
                     Check(!SpinWait.SpinUntil(()=>!g.Fault.WaitOne(0),300),"unverified handback");
-                    Check(SpinWait.SpinUntil(()=> {
-                        g.Progress(false);g.Resume.Set();g.Wake.Set();Thread.Sleep(50);
-                        return !g.Fault.WaitOne(0);
-                    },3000),"watchdog failed to return verified session");
+                    Check(g.PolicyBeat.WaitOne(2500),"no independent post-write feedback");
+                    Check(g.Lock(500),"simulated resume gate");
+                    try {
+                        g.Progress(false);g.Resume.Set();g.Wake.Set();
+                        Thread.Sleep(350);
+                        Check(g.Fault.WaitOne(0),"handback bypassed the gate");
+                    } finally {g.Gate.ReleaseMutex();}
+                    Check(SpinWait.SpinUntil(()=>!g.Fault.WaitOne(0),1100),"single resume signal lost at gate");
                     g.Stop.Set();
                 } else if(reason=="battery") {
                     proceed.Set();g.RequestBackup();Check(two.WaitOne(2000),"explicit sensor failure ignored");
@@ -249,7 +271,7 @@ internal static class SafetyTests {
         }
     }
     internal static void Run() {
-        Profiles();Failure();
+        Profiles();Failure();DelayedWrite();
         ProcessTest("timeout");ProcessTest("battery");ProcessTest("exit");
         ProcessTest("blocked-unplug");ProcessTest("persistent-zero");ProcessTest("failed-auto");
         Console.WriteLine("PASS: delayed setter after unplug, alarm for stuck fans, unconfirmed OEM handoff retained.");

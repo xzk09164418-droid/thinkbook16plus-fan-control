@@ -153,8 +153,13 @@ namespace ThinkBookFanCurve {
             }
         }
         internal void Tick(double now) {
+            // A slow WMI invocation can consume the entire retry period.
+            // Give feedback a chance to arrive after the call completes.
+            double elapsed=now-writeAt;
+            long done=Interlocked.Read(ref completed);
+            if(done>0)elapsed=Math.Min(elapsed,(Stopwatch.GetTimestamp()-done)/(double)Stopwatch.Frequency);
             if(!Writing && (double.IsNegativeInfinity(writeAt) || (!Verified && (failed?
-                now-writeAt>=1:EmergencyCooling.Due(now-writeAt,Actual,max))))) {
+                elapsed>=1:EmergencyCooling.Due(elapsed,Actual,max))))) {
                 writeAt=now;writer=Start(Write,"Emergency fan request");
             }
             if(!Writing && (reader==null || !reader.IsAlive) && now-readAt>=0.7) {
@@ -220,9 +225,11 @@ namespace ThinkBookFanCurve {
                 weak=now;g.PolicyBeat.Set();
                 // Only new, complete and near-target main-loop samples can
                 // acknowledge a rescue. A timer or a tach-only poll cannot.
-                if(g.Resume.WaitOne(0) && g.AgeMs<1500 && g.Lock(0)) {
+                // The UI posts Resume while it still holds the mutex. Do
+                // not consume that auto-reset signal until we own the gate.
+                if(g.AgeMs<1500 && g.Lock(0)) {
                     try {
-                        if(Allowed() && first.Verified && second.Verified && g.AgeMs<1500) {
+                        if(g.Resume.WaitOne(0) && Allowed() && first.Verified && second.Verified && g.AgeMs<1500) {
                             Files.Log("WATCHDOG_RETURN verified="+first.Actual+"/"+second.Actual);
                             first=second=null;g.Fault.Reset();return;
                         }
