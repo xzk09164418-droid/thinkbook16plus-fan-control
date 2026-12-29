@@ -267,7 +267,8 @@ namespace ThinkBookFanCurve {
         public int[] LastTarget {get;private set;}
         public int[] Goal {get;private set;}
         public string Note="固件自动调速";
-        public bool FirmwareCooling {get{return fallback.Released;}}
+        public bool Emergency {get{return safety.Active;}}
+        internal bool CoolingAlarm {get{return safety.Alarm;}}
         internal Decision Selected {get;private set;}
         internal bool IsTransition {get{return Goal!=null && LastTarget!=null &&
             (Goal[0]!=LastTarget[0] || Goal[1]!=LastTarget[1]);}}
@@ -287,7 +288,7 @@ namespace ThinkBookFanCurve {
             var a=Selected.Inputs;
             return !(a[1]>=68 || a[2]>=70 || a[3]>=50 || a[4]>=55);
         }
-        readonly ThermalFallback fallback=new ThermalFallback();
+        readonly EmergencyCooling safety=new EmergencyCooling();
         Dispatch dispatch;
         PolicyChange platform;
         OptionalTransition[] ramps;
@@ -303,18 +304,18 @@ namespace ThinkBookFanCurve {
             seconds=clock??(()=>timer.Elapsed.TotalSeconds);
         }
         bool userStart;
-        public void Enable(FanPlan config,bool manual=false) {
+        public void Enable(FanPlan config,bool manual=false,bool hotRestart=false) {
             config.Validate();
-            if(Active || Guard.Armed.WaitOne(0) || File.Exists(Files.Marker))
+            if(Active || Guard.Armed.WaitOne(0) || (!hotRestart && File.Exists(Files.Marker)))
                 throw new Exception("已在接管或有未恢复记录，请先恢复自动。");
             if(Hardware is Backend && Guard.Stop.WaitOne(0))Guard.StopReleased();
-            if(Hardware is Backend && Guard.Child==null)Guard.Start();
+            if(Hardware is Backend && !Guard.Alive)Guard.Start();
             if(!Guard.Alive)throw new Exception("保护进程未运行。");
             Config=config.Copy();userStart=manual;
             Mode=link.Initial(utcNow(),Config);
             dispatch=new Dispatch(Config);
-            fallback.Reset();ResetFeedback();
-            Guard.Fault.Reset();Guard.Pulse.Set();
+            safety.Reset();ResetFeedback();
+            Guard.Fault.Reset();Guard.Resume.Reset();
             Active=true;
             Note="等待有效读数后接管双扇";
             Files.Log("CONTROL_START mode="+Mode+" day="+Config.Day);
@@ -339,15 +340,100 @@ namespace ThinkBookFanCurve {
             ramps=new[]{new OptionalTransition(),new OptionalTransition()};
         }
         public void Restore() {
-            if(Hardware is Backend && !Guard.Alive)PowerWatch.Recover();
-            if(!Guard.Lock(5000))throw new Exception("硬件接口忙，恢复尚未完成。");
+            Active=false;
+            // The independent process drains emergency writes and sends
+            // Auto first. This also works if a UI sensor call owns Backend.sync.
+            if(Hardware is Backend) {
+                if(Guard.Alive)Guard.StopReleased();
+                else PowerWatch.Recover();
+            }
+            if(!Guard.Lock(1500))throw new Exception("硬件接口忙，恢复尚未完成。");
             try {
-                Active=false;
                 if(Guard.Armed.WaitOne(0) || File.Exists(Files.Marker))Hardware.Auto();
-                Guard.Armed.Reset();Files.Clear();fallback.Reset();ResetFeedback();dispatch=null;
-                Note="已交回系统，定时切换已停止";Files.Log("RELEASE explicit or power/sensor event");
+                Files.Clear();Guard.Armed.Reset();safety.Reset();ResetFeedback();dispatch=null;
+                Note="已请求系统自动调速，定时切换已停止";Files.Log("RELEASE explicit or power event");
             } finally {Guard.Gate.ReleaseMutex();}
-            if(Hardware is Backend)Guard.StopReleased();
+        }
+        void Arm() {
+            if(Guard.Armed.WaitOne(0))return;
+            if(Guard.Stop.WaitOne(0) || !Guard.Alive)throw new IOException("看护未就绪。");
+            Files.Mark(Guard.EventBase);
+            Guard.Progress(false);Guard.Armed.Set();Guard.Wake.Set();
+        }
+        bool CanWrite() {
+            return Active && Guard.Alive && !Guard.Fault.WaitOne(0) && !Guard.Stop.WaitOne(0) &&
+                (!(Hardware is Backend) || EmergencyCooling.Online());
+        }
+        void Send(uint id,int rpm) {
+            if(!CanWrite())throw new IOException("调速权限已交给看护或系统。");
+            Hardware.Write(id,rpm);
+            if(!CanWrite())throw new IOException("调速期间看护或电源状态已变化。");
+        }
+        internal void Protect() {
+            if(!Active || Guard.Stop.WaitOne(0))return;
+            if(Hardware is Backend && !EmergencyCooling.Online())return;
+            safety.Interrupt();CancelRestart();Selected=null;
+            LastTarget=Goal=new[]{EmergencyCooling.First,EmergencyCooling.Second};
+            Note="读数或控制超时，看护请求满速，等待双扇回读。";
+            if(!Guard.Alive && Hardware is Backend) {
+                try {Guard.Start();}
+                catch {
+                    // A previous session may already have a manual latch.
+                    // Never obtain new control without a watchdog.
+                    if(!Guard.Alive && Guard.Armed.WaitOne(0) && Guard.Lock(0)) {
+                        try {
+                            if(!Guard.Stop.WaitOne(0) && EmergencyCooling.Online()) {
+                                try{Hardware.Write(Backend.Fan1Id,EmergencyCooling.First);}catch{}
+                                if(EmergencyCooling.Online())try{Hardware.Write(Backend.Fan2Id,EmergencyCooling.Second);}catch{}
+                            }
+                        }finally{Guard.Gate.ReleaseMutex();}
+                    }
+                    throw;
+                }
+            }
+            if(!Guard.Armed.WaitOne(0)) {
+                if(!Guard.Lock(1500))throw new IOException("等待上次接管完成还原。");
+                try{Arm();}finally{Guard.Gate.ReleaseMutex();}
+            }
+            Guard.RequestBackup();
+        }
+        bool RequestMax(uint id,int rpm,ref double written) {
+            try {Send(id,rpm);written=seconds();return true;}
+            catch(Exception ex) {
+                Files.Log("EMERGENCY_WRITE_ERROR fan="+(id==Backend.Fan1Id?1:2)+" error="+ex.GetType().Name);
+                return false;
+            }
+        }
+        void EmergencyTick(double now,Snapshot s,bool entering,bool assisting) {
+            if(entering) {ResetFeedback();dispatch.Reset();}
+            CancelRestart();Selected=null;lastFull=double.NegativeInfinity;
+            LastTarget=Goal=new[]{EmergencyCooling.First,EmergencyCooling.Second};
+            Arm();
+            bool one=false,two=false,ok=true;
+            if(!assisting && !Guard.Fault.WaitOne(0)) {
+                one=entering || EmergencyCooling.Due(now-lastWrite1,s.Fan1,Goal[0]);
+                two=entering || EmergencyCooling.Due(now-lastWrite2,s.Fan2,Goal[1]);
+                // Try both even if the first write throws. Never enter Auto.
+                if(one)ok&=RequestMax(Backend.Fan1Id,Goal[0],ref lastWrite1);
+                if(two)ok&=RequestMax(Backend.Fan2Id,Goal[1],ref lastWrite2);
+                if(!ok || safety.Alarm)Guard.RequestBackup();
+                else if(CanWrite())Guard.Progress(true);
+            } else if(assisting && safety.Confirmations>=3 && !Guard.Stop.WaitOne(0)) {
+                // Watchdog must independently confirm both fans before
+                // returning control. Emergency cooling remains latched.
+                Guard.Progress(false);Guard.Resume.Set();Guard.Wake.Set();
+            }
+            bool backup=Guard.Fault.WaitOne(0);
+            bool confirmed=safety.Confirmed && ok;
+            Note=(backup?"看护保护":"高温保护")+" · 目标 4500 / 4800 RPM · "+
+                (safety.Alarm?"散热未确认，请停止高负载，仍停转或过热请关机检查":
+                confirmed?"双扇已达保护转速，持续降温后恢复曲线":"等待双扇达到保护转速");
+            if(entering || one || two || now-lastLog>=(confirmed?5:1)) {
+                lastLog=now;
+                Files.Log("EMERGENCY_MAX CPU="+s.Cpu+" GPU="+s.Gpu+" mode="+Mode+
+                    " target=4500/4800 actual="+s.Fan1+"/"+s.Fan2+" verified="+confirmed+
+                    " write="+(one?"1":"-")+"/"+(two?"2":"-")+" guard="+backup+" alarm="+safety.Alarm);
+            }
         }
         void ApplySchedule(Snapshot sample,bool user) {
             if(!Active)return;
@@ -363,7 +449,7 @@ namespace ThinkBookFanCurve {
         internal bool CanSampleTach {
             get {
                 double age=seconds()-lastFull;
-                return Active && !FirmwareCooling && LastTarget!=null && (!IsTransition || Restarting) &&
+                return Active && !Emergency && LastTarget!=null && (!IsTransition || Restarting) &&
                     age>=0 && age<0.9 && (Config.Version==2?!link.DayChanged(utcNow()):Schedule.Pick(utcNow(),Config)==Mode);
             }
         }
@@ -386,8 +472,8 @@ namespace ThinkBookFanCurve {
                 var next=(int[])LastTarget.Clone();
                 if(allowRestart && first)next[0]=restart1.Begin(now,Goal[0],0);
                 if(allowRestart && second)next[1]=restart2.Begin(now,Goal[1],0);
-                if(first){Hardware.Write(Backend.Fan1Id,next[0]);lastWrite1=seconds();}
-                if(second){Hardware.Write(Backend.Fan2Id,next[1]);lastWrite2=seconds();}
+                if(first){Send(Backend.Fan1Id,next[0]);lastWrite1=seconds();}
+                if(second){Send(Backend.Fan2Id,next[1]);lastWrite2=seconds();}
                 LastTarget=next;
                 if(Restarting)observations.FollowRestart(now);
                 deviation.Wrote(now,first,second,first,second);
@@ -403,25 +489,19 @@ namespace ThinkBookFanCurve {
         }
         public void Tick(Snapshot s) {
             if(!Active)return;
-            if(!Guard.Alive || Guard.Fault.WaitOne(0))throw new Exception("保护进程异常或已触发自动恢复。");
+            if(!Guard.Alive || Guard.Stop.WaitOne(0))throw new Exception("看护进程不可用或正在恢复。");
             if(!Guard.Lock(1000))throw new Exception("硬件接口忙。");
             try {
                 if(!Active)return;
-                ApplySchedule(s,userStart);userStart=false;
-                if(Guard.Fault.WaitOne(0))throw new Exception("保护进程已要求恢复自动。");
-                Guard.Pulse.Set();
                 double now=seconds();
-                bool cooling=fallback.Released;
-                if(fallback.Update(now,s)) {
-                    if(!cooling) {
-                        if(Guard.Armed.WaitOne(0) || File.Exists(Files.Marker))Hardware.Auto();
-                        Guard.Armed.Reset();Files.Clear();ResetFeedback();dispatch.Reset();
-                        Files.Log("THERMAL_AUTO CPU="+s.Cpu+" GPU="+s.Gpu+" low feedback");
-                    }
-                    Note="极端高温且转速不足，暂由固件调速；持续降温后重新接管。";
+                bool wasHot=safety.Active,assisting=Guard.Fault.WaitOne(0);
+                if(safety.Update(now,s,assisting)) {
+                    EmergencyTick(now,s,!wasHot,assisting);
                     return;
                 }
-                if(cooling){dispatch.Reset();ResetFeedback();Files.Log("THERMAL_RESUME mode="+Mode);}
+                if(wasHot){dispatch.Reset();ResetFeedback();Files.Log("EMERGENCY_CLEAR mode="+Mode);}
+                ApplySchedule(s,userStart);userStart=false;
+                if(!CanWrite())throw new IOException("正在核实接管状态。");
                 Selected=dispatch.Visit(s,Mode,now);
                 Goal=(int[])Selected.Target.Clone();
                 bool initial=LastTarget==null;
@@ -461,13 +541,11 @@ namespace ThinkBookFanCurve {
                     if((initial || force) && Restarting)observations.FollowRestart(now);
                 }
                 if(first || second) {
-                    if(!Guard.Armed.WaitOne(0)) {
-                        Files.Mark(Guard.EventBase);Guard.Pulse.Set();Guard.Armed.Set();
-                    }
+                    Arm();
                     // Hold the common WMI gate for both targets. Zero is never
                     // a valid per-fan target; either zero releases both fans.
-                    if(first){Hardware.Write(Backend.Fan1Id,target[0]);lastWrite1=seconds();}
-                    if(second){Hardware.Write(Backend.Fan2Id,target[1]);lastWrite2=seconds();}
+                    if(first){Send(Backend.Fan1Id,target[0]);lastWrite1=seconds();}
+                    if(second){Send(Backend.Fan2Id,target[1]);lastWrite2=seconds();}
                     LastTarget=target;
                     string cause=(repair1?deviation.Reason1:"-")+"/"+(repair2?deviation.Reason2:"-");
                     deviation.Wrote(now,first,second,repair1,repair2);
@@ -492,8 +570,7 @@ namespace ThinkBookFanCurve {
                     (IsTransition?(Restarting?" · 平滑恢复至 ":" · 过渡至 ")+Goal[0]+"/"+Goal[1]+" RPM":"")+
                     (force?" · 已补发"+(repair1 && repair2?"双扇":repair1?"扇 1":"扇 2")+"指令，等待回读":
                     s.Fan1==0 || s.Fan2==0?" · 转速回读为零，正在复核":"");
-                Guard.Pulse.Set();
-                Guard.PolicyBeat.Set();
+                if(CanWrite())Guard.Progress(true);
             } finally {Guard.Gate.ReleaseMutex();}
         }
         public void Dispose(){if(Active || Guard.Armed.WaitOne(0))Restore();}

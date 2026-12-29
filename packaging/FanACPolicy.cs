@@ -5,8 +5,8 @@ using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Fan AC Policy")]
 [assembly:System.Reflection.AssemblyProduct("ThinkBookFanCurve AC Policy")]
-[assembly:System.Reflection.AssemblyVersion("0.5.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.5.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.1.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.5.1.0")]
 
 namespace FanACPolicy {
     // This installer only grants the local Fan watchdog permission to manage
@@ -75,9 +75,9 @@ namespace FanACPolicy {
                 bool install=gui?!Settings.OptedIn:args[0]=="--install";
                 if(gui && MessageBox.Show((install?"安装":"移除")+" Fan 接电策略？\n\n"+
                     "启用后，仅在接电、平衡电源计划且 Fan 健康接管时，暂停联想 Dispatcher 的动态调度。"+
-                    "这会影响自动功耗和风扇切换。退出、异常失联和使用电池时恢复原厂调度。"+
+                    "这会影响自动功耗和风扇切换。退出、使用电池或持续失去有效反馈时恢复原厂调度。"+
                     "不修改驱动文件或 Windows 电源模式。再次运行可以还原。\n\n"+
-                    "需要 FanCurve 0.5.0 或更高的兼容版本。",title,MessageBoxButtons.YesNo,
+                    "请配合同版 FanCurve 使用。独立硬件看护无需授权修改电源设置。",title,MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return 0;
                 if(install)WindowsPolicy.CheckMachine(true);
                 Settings.Install(install);

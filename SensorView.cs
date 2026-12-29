@@ -62,9 +62,9 @@ namespace ThinkBookFanCurve {
         }
         void DisplayBoard(BoardFrame data,bool recorded) {
             if(closing)return;
-            bool running=controller!=null && controller.Active && !controller.FirmwareCooling;
+            bool running=controller!=null && controller.Active;
             var selected=running?controller.Selected:null;
-            string mode=selected==null?"当前仅监测":Schedule.Label(selected.Mode)+" · "+selected.Describe();
+            string mode=running && controller.Emergency?"紧急满速 · 4500 / 4800 RPM":selected==null?"当前仅监测":Schedule.Label(selected.Mode)+" · "+selected.Describe();
             string text=data==null?"补充温度采样已暂停":data.Summary();
             boardText.ForeColor=data!=null && !data.HasControlInputs?Color.FromArgb(147,79,0):Color.FromArgb(0,99,94);
             if(boardText.Text!=text)boardText.Text=text;

@@ -1,12 +1,14 @@
-# v0.5.0 · 四档自动联动与独立看护
+# v0.5.1 · 高温和主程序卡死时的双扇保护
 
-适配 ThinkBook 16+ 2024（21LE，BIOS NJCN66WW）独显机型。Windows x64，未签名。
+**建议 v0.5.0 用户在低负载、散热正常时升级。** 旧版高温时可能交回固件、清除接管标记并停止核对转速。卡死后看护也可能等待同一把硬件锁。
 
-- 自动联动读取 Fn+Q 对应的联想用户档及 Windows 接电偏好。静音节能、智能平衡、高性能和极客采用各自的原厂参考表，逐扇低温最低目标均为 2200 RPM。可切回原厂平衡原表或自定义。
-- 北京时间零点回平衡一次，之后可以手动切档。电池供电交回原厂。
-- 联想后台换表只触发转速复核。确认停转后，低负载从非零最低指令 1500 / 1900 RPM 分扇恢复，约每两秒加 100 RPM。温度升高、请求变化或起转失败时结束缓升。
-- 可选独立看护使用原厂电源计划设置暂停接电动态调度，也可能影响自动功耗分配。退出或健康心跳中断时还原。不修改联想驱动或 Windows 用户电源模式。
+- 接电接管时，CPU ≥ 95°C 或 GPU 核心 ≥ 80°C 等紧急情况直接请求 **4500 / 4800 RPM**，跳过常规过渡。持续核对两扇实际回读，持续异常时告警。
+- 采样失败或主程序约 3 秒没有完成调速时，看护可独立请求满速，分扇处理硬件阻塞。恢复控制前需要主程序和看护分别确认反馈。
+- 主程序异常退出后仍请求原厂调度，并在接电时复查。保留电池暂停、休眠、手动恢复、四组曲线、Fn+Q 和 Windows 联动。
+- 配对的硬件看护无需授权修改电源策略。联想接电防冲突设置保持可选。
 
-**安装**　下载主程序 ZIP 和 `SHA256SUMS.txt`。如需防冲突，同时下载同版 AC 策略 ZIP。校验后将 `Fan/FanCurve.exe` 和 `FanACPolicy/FanACPolicy.exe` 放在同一父目录。先运行策略包进行授权，再启动 Fan 接管。详见[策略安装和还原](https://github.com/xzk09164418-droid/thinkbook16plus-fan-control/blob/v0.5.0/POWER_POLICY.md)和[各档说明](https://github.com/xzk09164418-droid/thinkbook16plus-fan-control/blob/v0.5.0/CURVES.md)。
+仅适配 Windows x64、ThinkBook 16+ 2024（21LE，BIOS NJCN66WW）独显机型。程序未签名。请校验 `SHA256SUMS.txt`，将两个同版本程序分别放在 `Fan/FanCurve.exe` 和 `FanACPolicy/FanACPolicy.exe`，保留原配置和恢复记录。
 
-EC 控制电机。换表时仍可能出现短时零回读或过冲。请勿同时强行结束两个 EXE。
+测试使用隔离模拟设备和故障注入，没有在真实机器上制造过热或停转。软件时限无法保证物理起转。若高温时风扇仍停转，请停止负载、关机并检查散热。
+
+[紧急散热与限制](https://github.com/xzk09164418-droid/thinkbook16plus-fan-control/blob/v0.5.1/README.md#紧急散热) · [策略授权和还原](https://github.com/xzk09164418-droid/thinkbook16plus-fan-control/blob/v0.5.1/POWER_POLICY.md)

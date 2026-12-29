@@ -83,11 +83,13 @@ namespace ThinkBookFanCurve {
                     Math.Floor(data.Age[i].Value).ToString("0")+" 秒";
                 row.Cells[3].Value=(i==0?"联想 WMI · ":data!=null && data.Direct[i]?"Intel IPF · ":"Intel DTT · ")+BoardFrame.Names[i];
                 row.Cells[4].Value=(!valid?(rejected?"无效或占位值":data==null?"已暂停":"未取得有效值"):
-                    i<4 && enabled?"独立判档":"仅显示");
+                    i<4 && enabled?"独立判档":
+                    enabled && (i==(int)ThermalInput.Processor || i==(int)ThermalInput.Nvidia) &&
+                    data.Age[i]>=0 && data.Age[i]<=3?"高温复核":"仅显示");
             }
             footer.Text=(driver?"EC 独显和三路 IPF 调速温度约 2 秒更新，超过 6 秒失效。":
                 data==null?"采样已暂停。":data.TraceStatus+"。")+
-                "\n仅显示的温度与备用 DTT 事件约 30 秒更新，超过 45 秒失效。空缺值不参与调速。";
+                "\n补充处理器与独显读数只在 3 秒内参与高温复核。空缺值不参与调速。";
         }
         protected override void Dispose(bool disposing) {
             if(disposing)bold.Dispose();

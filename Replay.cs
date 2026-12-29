@@ -39,7 +39,8 @@ static class Replay {
     }
     static int Main(string[] args) {
         Thread.CurrentThread.CurrentCulture=CultureInfo.InvariantCulture;
-        if(args.Length!=5 || File.Exists(Files.Marker) || File.Exists(Files.Config))return 2;
+        bool feedback=args.Length==6 && args[5]=="--recorded-tach";
+        if((args.Length!=5 && !feedback) || File.Exists(Files.Marker) || File.Exists(Files.Config))return 2;
         var cfg=FanPlan.Parse(File.ReadAllText(args[1]));
         string mode=args[4].ToLowerInvariant();
         if(mode!="auto") {
@@ -67,7 +68,7 @@ static class Replay {
             guard.Child=Process.GetCurrentProcess();
             var controller=new Controller(hardware,guard,()=>now,()=>wall);
             try {
-                writer.WriteLine("second,cpu,gpu,mode,cmd1,cmd2,write1,write2,forced,goal1,goal2,firmware,source1,source2,cpuSlot,gpuSlot,gpuVrSlot,railSlot,cpuVrSlot,cpuSlot2,gpuSlot2,gpuVrSlot2,railSlot2,cpuVrSlot2");
+                writer.WriteLine("second,cpu,gpu,mode,cmd1,cmd2,write1,write2,forced,goal1,goal2,firmware,source1,source2,cpuSlot,gpuSlot,gpuVrSlot,railSlot,cpuVrSlot,cpuSlot2,gpuSlot2,gpuVrSlot2,railSlot2,cpuVrSlot2,emergency,actual1,actual2,backup,alarm");
                 for(int i=1+parity;i<lines.Length;i++) {
                     var fields=lines[i].Split(',');
                     now=i-1-parity;
@@ -97,18 +98,21 @@ static class Replay {
                     var sample=new Snapshot {Cpu=cpu,Gpu=gpu,At=begin.AddSeconds(now).DateTime,Board=cache.Capture(now),
                         PlatformMode=lenovo<0?null:fields[lenovo]+"/"+(table<0?"0":fields[table]),
                         WindowsChoice=win<0 || fields[win].Length==0?-1:int.Parse(fields[win]),
-                        Fan1=hardware.First>0?hardware.First:int.Parse(fields[firstCol]),
-                        Fan2=hardware.Second>0?hardware.Second:int.Parse(fields[secondCol])};
+                        Fan1=!feedback && hardware.First>0?hardware.First:int.Parse(fields[firstCol]),
+                        Fan2=!feedback && hardware.Second>0?hardware.Second:int.Parse(fields[secondCol])};
+                    if(sample.Fan1<0 || sample.Fan2<0 || sample.Fan1>6500 || sample.Fan2>6500)
+                        throw new InvalidDataException("Invalid tach at row "+(i+1));
                     hardware.One=hardware.Two=false;
                     if(i==1+parity)controller.Enable(cfg);
                     controller.Tick(sample);
                     if(!controller.Active)throw new Exception("Unintended exit");
                     Decision decision=controller.Selected;
-                    writer.WriteLine("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15}",
+                    writer.WriteLine("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19},{20}",
                         i-1,cpu,gpu,controller.Mode,hardware.First,hardware.Second,hardware.One?1:0,hardware.Two?1:0,
                         decision!=null && decision.Trigger!=null?1:0,controller.Goal==null?0:controller.Goal[0],
-                        controller.Goal==null?0:controller.Goal[1],controller.FirmwareCooling?1:0,
-                        Source(decision,0),Source(decision,1),Slots(decision,0),Slots(decision,1));
+                        controller.Goal==null?0:controller.Goal[1],0,
+                        Source(decision,0),Source(decision,1),Slots(decision,0),Slots(decision,1),controller.Emergency?1:0,
+                        sample.Fan1,sample.Fan2,guard.Fault.WaitOne(0)?1:0,controller.CoolingAlarm?1:0);
                 }
                 Console.WriteLine("Replay {0} +{1}s: {2} writes, {3} safety releases",mode,parity,hardware.Count,hardware.Releases);
             } finally {controller.Dispose();Files.Clear();}

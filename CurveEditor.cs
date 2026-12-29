@@ -312,6 +312,7 @@ namespace ThinkBookFanCurve {
             } else RefreshNotes();
         }
         void ShowSnapshot(Snapshot s) {
+            targetText.ForeColor=controller.CoolingAlarm?Color.Firebrick:SystemColors.ControlText;
             string observed=actualState.Add(s);DisplayBoard(s.Board,true);ShowSlot(controller.Selected);
             readings.Text=String.Format("CPU {0}°C   GPU {1}°C    风扇 1   {2} RPM    风扇 2   {3} RPM",s.Cpu,s.Gpu,s.Fan1,s.Fan2);
             if(controller.Active && controller.LastTarget!=null){
@@ -320,7 +321,7 @@ namespace ThinkBookFanCurve {
                     (!lastMode.HasValue || viewIndex==(int)lastMode.Value))preview.SelectedIndex=(int)m;
                 lastMode=m;
                 targetText.Text=String.Format("Fan 接管 · {0}    指令 {1} / {2} RPM   ·   {3}   ·   {4:T}",
-                    Schedule.Label(m),controller.LastTarget[0],controller.LastTarget[1],observed,s.At);
+                    controller.Emergency?"紧急满速":Schedule.Label(m),controller.LastTarget[0],controller.LastTarget[1],observed,s.At);
                 string policy="";
                 if(controller.Hardware is Backend)try {
                     if(FanACPolicy.Settings.OptedIn)
@@ -330,7 +331,7 @@ namespace ThinkBookFanCurve {
                 } catch {}
                 status.Text=controller.Note+policy;
             } else {
-                targetText.Text=(controller.FirmwareCooling?"高温保护 · 固件调速":"当前 · 固件自动调速")+"    ·    "+observed;
+                targetText.Text="当前 · 固件自动调速"+"    ·    "+observed;
                 if(controller.Active)status.Text=controller.Note;
             }
         }

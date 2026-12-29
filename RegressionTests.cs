@@ -117,6 +117,11 @@ static class RegressionTests {
   Console.WriteLine("PASS: isolated sensor pipe, sequence check and reader shutdown.");
  }
  [STAThread] static int Main(string[] args) {
+  try{return Run(args);}
+  catch(Exception e){Console.Error.WriteLine(e);return 1;}
+ }
+ static int Run(string[] args) {
+  if(args.Length==2 && args[0]=="--mock-safety")return SafetyTests.Child(args[1]);
   if(args.Length==1 && args[0]=="--ipf-reader") {
    using(var input=IpfReader.RequestReader(Console.OpenStandardInput()))
    using(var output=IpfReader.ResponseWriter(Console.OpenStandardOutput())) {
@@ -132,7 +137,7 @@ static class RegressionTests {
   if(result!=0)throw new Exception("Temperature test failed: "+result);
   var monitor=new RpmDeviationMonitor();
   Func<double,double,int,int,bool> observe=(now,age,fan1,fan2)=>monitor.Observe(now,age,3500,3800,fan1,fan2);
-  SensorTests.Run();VerifyReadOnlyPipe();VerifyGuardStartup();VerifySensors();
+  SafetyTests.Run();SensorTests.Run();VerifyReadOnlyPipe();VerifyGuardStartup();VerifySensors();
   if(observe(8,8,1500,1900) || monitor.Count!=0)throw new Exception("Settling allowance failed");
   if(observe(12,12,1500,1900) || observe(14,14,1500,1900) || !observe(16,16,1500,1900))throw new Exception("Consecutive deviation not detected");
   monitor.Reset();
@@ -193,21 +198,6 @@ static class RegressionTests {
   if(!battery.Paused || !battery.ResumeRequested)throw new Exception("Failed release lost intent");
   int priorReleases=releases;battery.Check(true,false,()=>releases++,()=>powerResumes++);
   if(releases!=priorReleases+1 || powerResumes!=2)throw new Exception("Release retry before resume failed");
-  using(var pulse=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset))
-  using(var parentExit=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.ManualReset))
-  using(var stopEvent=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.ManualReset))
-  using(var arm=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.ManualReset)) {
-   // Reproduce pulse-consumed-before-arm: no new pulse is sent after this point.
-   pulse.Set();if(!pulse.WaitOne(0))throw new Exception("Pulse setup failed");
-   int signal=-1;
-   var waiter=new System.Threading.Thread(()=>signal=Guard.WaitForActivity(false,pulse,parentExit,stopEvent,arm));
-   waiter.IsBackground=true;waiter.Start();arm.Set();
-   if(!waiter.Join(2000) || signal!=3)throw new Exception("Idle watchdog lost the arming wakeup");
-   arm.Reset();stopEvent.Set();
-   if(Guard.WaitForActivity(false,pulse,parentExit,stopEvent,arm)!=2)throw new Exception("Idle watchdog did not stop");
-   stopEvent.Reset();parentExit.Set();
-   if(Guard.WaitForActivity(false,pulse,parentExit,stopEvent,arm)!=1)throw new Exception("Idle watchdog missed parent exit");
-  }
   using(var form=new MainForm(true,true)) {
    // Exercise the real message loop and visibility without initializing hardware.
    typeof(MainForm).GetField("sessionStarted",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(form,true);
@@ -250,6 +240,7 @@ static class RegressionTests {
      line=PowerLineStatus.Online;checkPower();
      if(!(bool)get("pendingAuto") || ((DataGridView)get("grid")).Enabled)throw new Exception("Pending AC startup did not lock configuration");
      set("pendingAuto",false);pollTimer.Stop();
+     SafetyTests.CheckForm(form);
      typeof(MainForm).GetMethod("HideWindow",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(form,null);
      if(form.Visible || form.ShowInTaskbar)throw new Exception("Tray hide failed");
      form.Close();
@@ -280,7 +271,7 @@ static class RegressionTests {
    typeof(MainForm).GetMethod("RequestExit",flags).Invoke(shutdownForm,null);
   }
   File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"regression-test.txt"),
-    "PASS: sensor validation, retry and timeout isolation, four group migration, hysteresis and dual-fan arbitration, override isolation, timed transitions, clock changes, manual cancellation, watchdog, power changes, critical handoff, observation-only mode changes, per-fan recovery, tray lifecycle. No hardware writes.");
+    "PASS: sensor validation, retry and timeout isolation, four group migration, hysteresis and dual-fan arbitration, override isolation, timed transitions, clock changes, manual cancellation, watchdog, power changes, critical maximum and independent rescue, observation-only mode changes, per-fan recovery, tray lifecycle. No hardware writes.");
   return 0;
  }
 }

@@ -167,7 +167,7 @@ internal static class SensorTests {
                 Check(c.Mode==FanMode.Factory && device.First==1500 && device.Second==1900 && device.Releases==0 && guard.Armed.WaitOne(0),"factory must remain manual");
                 cpu=82;gpu=74;
                 for(int i=0;i<50;i++)tick();
-                Check(c.Goal.SequenceEqual(new[]{1500,1900}) && !c.FirmwareCooling,"no preemptive full speed");
+                Check(c.Goal.SequenceEqual(new[]{1500,1900}) && !c.Emergency,"no preemptive full speed");
                 cpu=90;
                 for(int i=0;i<55;i++)tick();
                 Check(c.Goal.SequenceEqual(new[]{3400,3700}),"original high branch");
@@ -176,18 +176,17 @@ internal static class SensorTests {
                 Check(c.Mode==FanMode.Balance && device.Writes==count && device.Releases==0,"high transfer changed the request");
                 clock=mid.AddDays(1).AddHours(10);tick();
                 Check(c.Mode==FanMode.Factory && device.Writes==count && device.Releases==0,"restore factory at ten");
-                cpu=96;
-                for(int i=0;i<6;i++)tick();
-                Check(!c.FirmwareCooling,"premature thermal release");
-                tick();Check(c.FirmwareCooling && device.Releases==1 && !File.Exists(Files.Marker),"critical thermal handoff");
+                cpu=96;tick();
+                Check(c.Emergency && device.Releases==0 && File.Exists(Files.Marker) &&
+                    device.First==4500 && device.Second==4800,"critical full speed without losing ownership");
                 count=device.Writes;
                 for(int i=0;i<5;i++)tick();Check(device.Writes==count,"write during thermal protection");
                 cpu=55;gpu=44;
                 for(int i=0;i<32;i++)tick();
-                Check(c.Active && !c.FirmwareCooling && device.Writes>count && File.Exists(Files.Marker),"reacquire after cooling");
+                Check(c.Active && !c.Emergency && device.Writes>count && File.Exists(Files.Marker),"reacquire after cooling");
                 c.Restore();count=device.Writes;
                 clock=mid;tick();clock=mid.AddHours(10);tick();
-                Check(!c.Active && device.Writes==count && device.Releases==2 && !File.Exists(Files.Marker),"manual stop persists across schedule");
+                Check(!c.Active && device.Writes==count && device.Releases==1 && !File.Exists(Files.Marker),"manual stop persists across schedule");
                 clock=mid;c.Enable(p);tick();
                 Check(c.Mode==FanMode.Balance && c.Goal.SequenceEqual(new[]{2200,2200}) && c.Active,"night launch must control");
                 for(int i=0;i<16;i++)tick();
@@ -514,8 +513,9 @@ internal static class SensorTests {
                 start=start.AddHours(12);extra(43.5,0,0);start=start.AddHours(-12);
                 Check(hw.Writes==6,"tach across overnight switch");
                 tick(44,2700,2900);temp=100;tick(45,0,0);extra(45.5,0,0);
-                Check(hw.Writes==6 && hw.Releases==1 && !c.CanSampleTach,"tach overrode thermal fallback");
-                c.Restore();extra(46,0,0);Check(hw.Writes==6 && !g.Armed.WaitOne(0),"tap after manual release");
+                Check(hw.Writes==8 && hw.Releases==0 && c.Emergency && !c.CanSampleTach &&
+                    hw.First==4500 && hw.Second==4800 && g.Armed.WaitOne(0),"tach overrode maximum cooling");
+                c.Restore();extra(46,0,0);Check(hw.Writes==8 && hw.Releases==1 && !g.Armed.WaitOne(0),"tap after manual release");
             }
         }
         Console.WriteLine("PASS: interleaved tach checks, unchanged thermal cadence, single/dual recovery and stale-sample rejection.");

@@ -10,7 +10,7 @@ $parameters+=('/resource:'+(Join-Path $PSScriptRoot 'assets\fan.ico')+',FanCurve
 foreach($reference in $references){$parameters+=('/r:'+$reference)}
 $parameters+=(Join-Path $PSScriptRoot 'FanCurve.cs')
 $parameters+=('/resource:'+(Join-Path $PSScriptRoot 'profiles\quiet-2200.json')+',FanCurve.Preset')
-foreach($part in 'StockProfiles.cs','ModeLink.cs','AcPolicy.cs','PowerWatch.cs','OemSensors.cs','OemTrace.cs','IpfReader.cs','BoardPolicy.cs','FanPlan.cs','ControlTables.cs','CurveEditor.cs','ForceEditor.cs','TemperatureWindow.cs','SensorView.cs'){
+foreach($part in 'StockProfiles.cs','ModeLink.cs','AcPolicy.cs','PowerWatch.cs','EmergencyCooling.cs','OemSensors.cs','OemTrace.cs','IpfReader.cs','BoardPolicy.cs','FanPlan.cs','ControlTables.cs','CurveEditor.cs','ForceEditor.cs','TemperatureWindow.cs','SensorView.cs'){
     $parameters+=(Join-Path $PSScriptRoot $part)
 }
 # Build a separate watchdog using the same hardware safety implementation.

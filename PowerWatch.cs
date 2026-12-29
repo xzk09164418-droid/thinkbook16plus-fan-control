@@ -25,7 +25,9 @@ namespace ThinkBookFanCurve {
         internal static FileStream OpenInstalled() {
             FileStream file=null;
             try {
-                if(!Settings.OptedIn || !Settings.Compatible())return null;
+                // Hardware safety is independent of permission to manage AC power.
+                // A matching separate EXE survives termination by FanCurve image name.
+                // PowerWatch still checks both opt-in and driver compatibility.
                 var folder=new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
                 if(folder.Parent==null)return null;
                 var info=new FileInfo(Path.Combine(folder.Parent.FullName,"FanACPolicy","FanACPolicy.exe"));
@@ -76,7 +78,9 @@ namespace ThinkBookFanCurve {
                     int signal=WaitHandle.WaitAny(handles,500);
                     if(signal<2 || parent.HasExited)break;
                     double now=clock.Elapsed.TotalSeconds;
-                    bool control=guard.Armed.WaitOne(0) && !guard.Fault.WaitOne(0);
+                    // During a rescue only verified, independent tach pairs
+                    // renew an existing lease. A fault cannot acquire a new one.
+                    bool control=guard.Armed.WaitOne(0) && !guard.Stop.WaitOne(0);
                     bool healthy=health.Update(now,signal==2,control,true,
                         control && SystemInformation.PowerStatus.PowerLineStatus==PowerLineStatus.Online);
                     try {
@@ -92,7 +96,7 @@ namespace ThinkBookFanCurve {
                             }
                             continue;
                         }
-                        if(now<retry || signal!=2)continue;
+                        if(now<retry || signal!=2 || guard.Fault.WaitOne(0))continue;
                         if(AwaitBoard(PlatformState.Read()))continue;
                         retry=now+30;
                         if(!Settings.Compatible())continue;

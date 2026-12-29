@@ -10,7 +10,7 @@
 - 四组曲线、接电策略和可选强制条件保存在 `%LOCALAPPDATA%\ThinkBookFanCurve\21LE\curve-groups.json`。升级时本地导入旧目录的设置，不覆盖已有的同名文件。九点曲线来自旧版 `curve-settings.json`，旧版 `curve-balance.json` 保留以供参考。
 - 同一用户目录存放 `curve.log`、轮换日志和临时恢复标记 `curve-recovery.json`。日志可能包含时间、温度、转速、档位、联想模式编号、短时回读记录、补发原因、传感器来源和错误信息。接管期间请保留恢复标记。诊断与离线回放会生成额外的本地文件。
 - `mode-selection.txt` 只记录零点处理日期、策略编号、联想用户档和 Windows 接电偏好，避免同一夜重复覆盖用户选择。
-- 独立看护的本地授权文件为 `ac-policy-enabled.txt`，接管期间临时生成 `ac-policy-active.txt`。它会查询已签名的 Lenovo Dispatcher 版本、联想风扇表以及电源模式，仅在符合条件时改动平衡计划中的联想接电调度开关。详见[安装和还原](POWER_POLICY.md)。临时会话标记用于区分不同的控制实例，不上传到任何服务。
+- 联想接电策略的本地授权文件为 `ac-policy-enabled.txt`，接管期间临时生成 `ac-policy-active.txt`。它会查询已签名的 Lenovo Dispatcher 版本、联想风扇表以及电源模式，仅在符合条件时改动平衡计划中的联想接电调度开关。详见[安装和还原](POWER_POLICY.md)。看护通过本机会话事件和共享内存里的单调时间戳判断接管状态。告警仅显示在当前 Windows 会话。临时会话标记用于区分不同的控制实例，不上传到任何服务。
 - 只有在界面注册登录启动时才会创建或更新相应的 Windows 登录任务。任务使用当前 Windows 账户与可执行文件路径。
 
 ## 提交问题前
