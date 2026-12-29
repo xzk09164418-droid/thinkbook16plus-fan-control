@@ -4,7 +4,7 @@ Windows x64 托盘工具，适配 **ThinkBook 16+ 2024（21LE，BIOS NJCN66WW）
 
 [下载 Windows x64 版本](https://github.com/xzk09164418-droid/thinkbook16plus-fan-control/releases/latest) · [快速开始](packaging/QUICKSTART.md) · [四组曲线与每档温度](CURVES.md) · [隐私说明](PRIVACY.md)
 
-> **v0.5.1 散热修复**　v0.5.0 可能在高温时请求固件接管并提前停止核对双扇转速。请在机器冷却且双扇工作正常时升级。如果出现高温停转，请立即停止负载。若机身仍过热或风扇仍停转，请关机并检查散热，参阅[联想安全提示](https://download.lenovo.com/pccbbs/pubs/t490/html_en/en/Conditions_that_require_immediate_action.html)。
+> **请使用 v0.5.2 或更新版本**　v0.5.1 会把联想 WMI 正常的空返回误判为调速失败，可能导致低温满速或持续重试恢复命令。请避免使用 v0.5.1。v0.5.0 可能在高温时请求固件接管并提前停止核对双扇转速。请在机器冷却且双扇工作正常时升级。如果出现高温停转，请立即停止负载。若机身仍过热或风扇仍停转，请关机并检查散热，参阅[联想安全提示](https://download.lenovo.com/pccbbs/pubs/t490/html_en/en/Conditions_that_require_immediate_action.html)。
 
 ## 接电策略
 

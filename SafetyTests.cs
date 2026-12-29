@@ -89,6 +89,30 @@ internal static class SafetyTests {
         Console.WriteLine("PASS: 7 modes x 4 onsets, dual zero, dropout, oscillation, cooldown, 600 s custom transition bypass.");
     }
     static void Failure() {
+        int calls=0;
+        Backend.Submit(()=>{calls++;return null;});
+        var response=new MemoryStream();
+        Backend.Submit(()=>{calls++;return response;});
+        Check(calls==2 && !response.CanWrite,"command retried on null or optional response leaked");
+        try {
+            Backend.Submit(()=>{throw new IOException("simulated transport failure");});
+            throw new Exception("ignored WMI exception");
+        }catch(IOException){}
+        string previous=NewKey(),current=NewKey();
+        using(var session=new Guard(current,current+".gate")) {
+            session.Child=Process.GetCurrentProcess();
+            var fans=new Sim();
+            using(var controller=new Controller(fans,session,()=>0,()=>DateTimeOffset.UtcNow)) {
+                Files.Mark(previous);
+                controller.Enable(Plan("geek"),false,true);
+                controller.ClaimRecovery();
+                Check(session.Armed.WaitOne(0) && !session.Fault.WaitOne(0) && Files.Owns(current) &&
+                    !Files.Owns(previous) && fans.A+fans.B+fans.Releases==0,"unsafe stale marker takeover");
+                controller.Tick(Sample(100,84,0,0));
+                Check(fans.A==1 && fans.B==1 && fans.Releases==0,"failed to protect reclaimed owner");
+            }
+        }
+        Console.WriteLine("PASS: optional WMI response, exception propagation and protected restart without blind writes.");
         bool alarm=false;
         try {
             Backend.Collect(id=>100,()=>{

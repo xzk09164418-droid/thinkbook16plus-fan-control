@@ -5,8 +5,8 @@ using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyTitle("Fan AC Policy")]
 [assembly:System.Reflection.AssemblyProduct("ThinkBookFanCurve AC Policy")]
-[assembly:System.Reflection.AssemblyVersion("0.5.1.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.5.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.2.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.5.2.0")]
 
 namespace FanACPolicy {
     // This installer only grants the local Fan watchdog permission to manage

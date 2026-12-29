@@ -360,6 +360,15 @@ namespace ThinkBookFanCurve {
             Files.Mark(Guard.EventBase);
             Guard.Progress(false);Guard.Armed.Set();Guard.Wake.Set();
         }
+        internal void ClaimRecovery() {
+            if(!Active || !File.Exists(Files.Marker))return;
+            if(!Guard.Lock(1500))throw new IOException("等待上次接管完成还原。");
+            try {
+                if(!File.Exists(Files.Marker))return;
+                Arm();
+                Files.Log("RECOVERY_CLAIM awaiting fresh temperatures with watchdog armed");
+            } finally {Guard.Gate.ReleaseMutex();}
+        }
         bool CanWrite() {
             return Active && Guard.Alive && !Guard.Fault.WaitOne(0) && !Guard.Stop.WaitOne(0) &&
                 (!(Hardware is Backend) || EmergencyCooling.Online());

@@ -16,8 +16,8 @@ using System.Web.Script.Serialization;
 
 #if !POLICY_PACKAGE
 [assembly:System.Reflection.AssemblyTitle("FanCurve")]
-[assembly:System.Reflection.AssemblyVersion("0.5.1.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.5.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.5.2.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.5.2.0")]
 #endif
 
 namespace ThinkBookFanCurve {
@@ -330,13 +330,16 @@ namespace ThinkBookFanCurve {
                 throw new Exception("目标 RPM 超出本机已确认范围。");
             using(var input=device.GetMethodParameters("SetFeatureValue")) {
                 input["IDs"]=id;input["value"]=(uint)value;
-                // The vendor return field is not a tachometer. Require a
-                // response, then evaluate actual motion in the feedback loop.
-                using(var output=device.InvokeMethod("SetFeatureValue",input,new InvokeMethodOptions {Timeout=TimeSpan.FromSeconds(3)})) {
-                    if(output==null)throw new IOException("WMI 调速未返回响应。");
-                }
+                Submit(()=>device.InvokeMethod("SetFeatureValue",input,new InvokeMethodOptions {Timeout=TimeSpan.FromSeconds(3)}));
             }
         }
+        }
+        internal static void Submit(Func<IDisposable> invoke) {
+            // NJCN66WW's SetFeatureValue has no out parameters. The provider
+            // can apply the command and return null for BOTH manual and Auto.
+            // Propagate invocation errors, dispose optional output, and use
+            // actual tach readings to assess motion.
+            using(var optional=invoke()) {}
         }
         public void Auto() {
             try { SendAuto(); }
@@ -1100,11 +1103,11 @@ namespace ThinkBookFanCurve {
             if(!gpuRecovery.Due(sensorClock.Elapsed.TotalSeconds))return;
             if(controller==null) {TryInitialize();if(controller==null)return;}
             if(pendingAuto && !controller.Active && File.Exists(Files.Marker)) {
-                // A crashed session may have left a manual target. Never send a
-                // blind shared zero while waiting on the GPU or the first poll.
+                // Re-arm before reading the sensors. A recovery file alone
+                // cannot tell us the current temperature or fan speed.
                 RunAction(()=>{
                     controller.Enable(savedPlan.Copy(),explicitStart,true);explicitStart=false;
-                    pendingAuto=false;controller.Protect();
+                    pendingAuto=false;controller.ClaimRecovery();
                 });
             }
             if(controller.Hardware is Backend)StartBoard();
